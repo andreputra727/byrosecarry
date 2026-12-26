@@ -1,0 +1,51 @@
+# Dependency
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Build
+/build
+/dist
+
+# Prisma Client hasil generate (dibuat ulang oleh npm install)
+/src/generated/
+
+# Rahasia: hanya contohnya yang masuk git
+.env
+.env.*
+!.env.example
+
+# Data pelanggan
+/storage/
+/uploads/
+/backup/
+*.sql
+*.sql.gz
+# Kecuali migrasi Prisma: struktur tabel tanpa data, wajib ikut git
+!/prisma/migrations/**/*.sql
+
+# Tes
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/.vitest/
+
+# Sisa alat bantu
+/.playwright-mcp/
+
+# Log dan sistem
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.pem
+.vercel
