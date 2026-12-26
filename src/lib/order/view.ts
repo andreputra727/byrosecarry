@@ -25,6 +25,11 @@ export async function orderLinks(order: OrderRow, origin: string) {
   const wa = orderWaUrl(
     {
       kode: order.kode,
+      tipePesanan: order.tipePesanan,
+      jastipQty: order.jastipQty,
+      jastipBeratKg: order.jastipBeratKg?.toFixed(2) ?? null,
+      hcRateSnapshot: order.hcRateSnapshot?.toFixed(2) ?? null,
+      biayaHcIdr: order.biayaHcIdr?.toFixed(2) ?? null,
       statusBayar: order.statusBayar,
       totalTagihan: order.totalTagihan.toFixed(2),
       nominalDp: order.nominalDp?.toFixed(2) ?? null,

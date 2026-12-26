@@ -1,7 +1,17 @@
 import Decimal from "decimal.js";
 import { z } from "zod";
-import { calcItem } from "./calc";
-import { BATAS, normalizeWhatsApp, parseFee, parseOngkirText, parseQty, parseYuanText } from "./parse";
+import { DEFAULT_HC_RATE } from "@/lib/hc/config";
+import { calcItem, calcJastipOrder } from "./calc";
+import {
+  BATAS,
+  normalizeWhatsApp,
+  parseBeratText,
+  parseFee,
+  parseHcRateText,
+  parseOngkirText,
+  parseQty,
+  parseYuanText,
+} from "./parse";
 
 // Isian modal Buat Pesanan di browser: validasi, total, payload, dan draf (SPEC § 3.2–3.4, § 9.3–9.6).
 
@@ -22,12 +32,23 @@ export type CustomerValues = {
   alamat: string;
 };
 
+export type TipePesananForm = "BARANG" | "JASTIP";
+
+export type JastipValues = {
+  qty: string;
+  total_harga_yuan: string;
+  berat_kg: string;
+  hc_rate_per_kg: string;
+};
+
 export type OrderFormValues = {
   mode: "manual" | "crm";
+  tipePesanan: TipePesananForm;
   customer: CustomerValues;
   tanggal: string;
   catatan: string;
   items: ItemValues[];
+  jastip: JastipValues;
 };
 
 export type Prefill = { nama_barang?: string; harga_yuan?: number | string };
@@ -54,12 +75,21 @@ export const emptyItem = (prefill: Prefill = {}, baru = false): ItemValues => ({
   baru,
 });
 
-export const emptyForm = (): OrderFormValues => ({
+export const emptyJastip = (hcRate: string = DEFAULT_HC_RATE): JastipValues => ({
+  qty: "",
+  total_harga_yuan: "",
+  berat_kg: "",
+  hc_rate_per_kg: hcRate,
+});
+
+export const emptyForm = (hcRate: string = DEFAULT_HC_RATE): OrderFormValues => ({
   mode: "manual",
+  tipePesanan: "BARANG",
   customer: emptyCustomer(),
   tanggal: today(),
   catatan: "",
   items: [emptyItem()],
+  jastip: emptyJastip(hcRate),
 });
 
 /** Baris barang yang belum diisi sama sekali (boleh diisi barang dari katalog). */
@@ -70,6 +100,9 @@ export const itemKosong = (it: ItemValues) =>
   !it.ongkir_idr.trim() &&
   it.qty.trim() === "1";
 
+export const jastipKosong = (j?: JastipValues | null) =>
+  !j || (!j.qty.trim() && !j.total_harga_yuan.trim() && !j.berat_kg.trim());
+
 /** Ada isian yang belum disimpan? */
 export function adaDraf(values: OrderFormValues) {
   const c = values.customer;
@@ -79,7 +112,8 @@ export function adaDraf(values: OrderFormValues) {
     c.whatsapp.trim() ||
     c.alamat.trim() ||
     values.catatan.trim() ||
-    values.items.some((it) => !itemKosong(it)),
+    values.items.some((it) => !itemKosong(it)) ||
+    !jastipKosong(values.jastip),
   );
 }
 
@@ -125,6 +159,44 @@ export function totals(items: ItemValues[], kurs: string | null) {
     }, ZERO)
     .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
   return { totalTagihan, totalModalYuan };
+}
+
+/** Angka yang terbaca dari isian mode Rincian Jastip. */
+export function readJastip(j?: JastipValues | null) {
+  const qty = parseQty(j?.qty ?? "");
+  const yuan = parseYuanText(j?.total_harga_yuan ?? "");
+  const berat = parseBeratText(j?.berat_kg ?? "");
+  const rate = parseHcRateText(j?.hc_rate_per_kg ?? "");
+  return {
+    qty: Number.isFinite(qty) ? qty : null,
+    yuan: yuan === null ? null : new Decimal(yuan),
+    berat: berat === null ? null : new Decimal(berat),
+    rate: rate === null ? null : new Decimal(rate),
+  };
+}
+
+export function jastipTotals(j: JastipValues | null | undefined, kurs: string | null) {
+  const { yuan, berat, rate } = readJastip(j);
+  const validYuan = yuan && yuan.gt(0) ? yuan : ZERO;
+  const validBerat = berat && berat.gt(0) ? berat : ZERO;
+  const validRate = rate && rate.gte(0) ? rate : ZERO;
+  if (!kurs) {
+    const biayaHcIdr = validBerat.times(validRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    return { totalModalYuan: validYuan.toDecimalPlaces(2, Decimal.ROUND_HALF_UP), hargaBarangIdr: ZERO, biayaHcIdr, totalTagihan: biayaHcIdr };
+  }
+  return calcJastipOrder(
+    { total_harga_yuan: validYuan, berat_kg: validBerat, hc_rate_per_kg: validRate },
+    kurs,
+  );
+}
+
+export function orderTotals(values: OrderFormValues, kurs: string | null) {
+  if (values.tipePesanan === "JASTIP") {
+    const res = jastipTotals(values.jastip, kurs);
+    return { totalTagihan: res.totalTagihan, totalModalYuan: res.totalModalYuan, biayaHcIdr: res.biayaHcIdr, hargaBarangIdr: res.hargaBarangIdr };
+  }
+  const res = totals(values.items, kurs);
+  return { ...res, biayaHcIdr: ZERO, hargaBarangIdr: ZERO };
 }
 
 // ---------- Validasi (tombol Simpan terkunci bila ada error) ----------
@@ -177,12 +249,35 @@ export const orderFormSchema = (kurs: string | null) =>
         add(["whatsapp"], "Format nomor WhatsApp salah. Contoh: 081234567890");
     }
 
-    if (values.items.length === 0 || values.items.length > BATAS.item) add(["items"], "Jumlah barang tidak sah");
-    values.items.forEach((it, i) => {
-      for (const [key, message] of Object.entries(itemIssues(it, kurs))) add(["items", i, key], message);
-    });
+    if (values.tipePesanan === "JASTIP") {
+      const j = values.jastip ?? emptyJastip();
+      const { qty, yuan, berat, rate } = readJastip(j);
+      if (qty === null || !Number.isInteger(qty) || qty < 1) add(["jastip", "qty"], "Min. 1, bulat");
+      else if (qty > BATAS.qty) add(["jastip", "qty"], "Maks. 10.000");
 
-    if (totals(values.items, kurs).totalTagihan.gt(BATAS.rupiah)) add(["total"], TOTAL_ERROR);
+      if (j.total_harga_yuan.trim() === "") add(["jastip", "total_harga_yuan"], "Wajib diisi");
+      else if (!yuan) add(["jastip", "total_harga_yuan"], "Format harga salah, mis. 1.250 atau 12,5");
+      else if (!yuan.gt(0)) add(["jastip", "total_harga_yuan"], "Harus lebih dari 0");
+      else if (yuan.gt(BATAS.hargaYuan)) add(["jastip", "total_harga_yuan"], "Maks. ¥ 1.000.000");
+
+      if (j.berat_kg.trim() === "") add(["jastip", "berat_kg"], "Wajib diisi");
+      else if (!berat) add(["jastip", "berat_kg"], "Format berat salah, mis. 8,5");
+      else if (!berat.gt(0)) add(["jastip", "berat_kg"], "Harus lebih dari 0");
+      else if (berat.gt(BATAS.beratKg)) add(["jastip", "berat_kg"], "Maks. 10.000 kg");
+
+      if (j.hc_rate_per_kg.trim() === "") add(["jastip", "hc_rate_per_kg"], "Wajib diisi");
+      else if (!rate) add(["jastip", "hc_rate_per_kg"], "Angka saja, mis. 35.000");
+      else if (rate.gt(BATAS.hcRate)) add(["jastip", "hc_rate_per_kg"], "Maks. Rp 10.000.000");
+
+      if (jastipTotals(j, kurs).totalTagihan.gt(BATAS.rupiah)) add(["total"], TOTAL_ERROR);
+    } else {
+      if (values.items.length === 0 || values.items.length > BATAS.item) add(["items"], "Jumlah barang tidak sah");
+      values.items.forEach((it, i) => {
+        for (const [key, message] of Object.entries(itemIssues(it, kurs))) add(["items", i, key], message);
+      });
+
+      if (totals(values.items, kurs).totalTagihan.gt(BATAS.rupiah)) add(["total"], TOTAL_ERROR);
+    }
   });
 
 /** Semua error isian, dengan kunci seperti "items.0.harga_yuan". Kosong = boleh disimpan. */
@@ -197,10 +292,19 @@ export function formErrors(values: OrderFormValues, kurs: string | null): Record
 /** Data yang dikirim ke server. Total tidak ikut: server selalu menghitung ulang. */
 export function buildPayload(values: OrderFormValues, kurs: string) {
   const payload: Record<string, unknown> = {
+    tipe_pesanan: values.tipePesanan ?? "BARANG",
     kurs: Number(kurs),
     tanggal: values.tanggal,
     catatan: values.catatan.trim() || null,
-    items: values.items.map((it) => {
+  };
+  if (values.tipePesanan === "JASTIP") {
+    const read = readJastip(values.jastip);
+    payload.jastip_qty = read.qty;
+    payload.jastip_harga_yuan = read.yuan?.toNumber() ?? null;
+    payload.jastip_berat_kg = read.berat?.toNumber() ?? null;
+    payload.hc_rate_per_kg = read.rate?.toNumber() ?? null;
+  } else {
+    payload.items = values.items.map((it) => {
       const read = readItem(it);
       return {
         nama_barang: it.nama_barang.trim(),
@@ -209,8 +313,8 @@ export function buildPayload(values: OrderFormValues, kurs: string) {
         fee_persen: read.fee?.toNumber() ?? null,
         ongkir_idr: read.ongkir?.toNumber() ?? 0,
       };
-    }),
-  };
+    });
+  }
   if (values.mode === "crm") payload.customer_id = values.customer.id;
   else {
     payload.nama = values.customer.nama.trim();
@@ -239,6 +343,7 @@ export function serializeDraft(values: OrderFormValues) {
   return JSON.stringify({
     v: 2,
     mode: values.mode,
+    tipePesanan: values.tipePesanan ?? "BARANG",
     customer: values.customer,
     tanggal: values.tanggal,
     catatan: values.catatan,
@@ -249,6 +354,7 @@ export function serializeDraft(values: OrderFormValues) {
       fee_persen,
       ongkir_idr,
     })),
+    jastip: values.jastip ?? emptyJastip(),
   });
 }
 
@@ -268,11 +374,13 @@ export function restoreDraft(raw: string | null): OrderFormValues | null {
   const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
   const angka = (v: unknown) => text(v).replace(/[^\d.,]/g, "");
   const customer = (d.customer && typeof d.customer === "object" ? d.customer : {}) as Record<string, unknown>;
+  const jastip = (d.jastip && typeof d.jastip === "object" ? d.jastip : {}) as Record<string, unknown>;
   const id = Number(customer.id);
   const tanggal = text(d.tanggal);
 
   return {
     mode: d.mode === "crm" ? "crm" : "manual",
+    tipePesanan: d.tipePesanan === "JASTIP" ? "JASTIP" : "BARANG",
     customer: {
       id: Number.isInteger(id) && id > 0 ? id : null,
       nama: text(customer.nama).slice(0, BATAS.teks),
@@ -293,12 +401,22 @@ export function restoreDraft(raw: string | null): OrderFormValues | null {
         ongkir_idr: angka(it.ongkir_idr).slice(0, BATAS.inputOngkir),
       };
     }),
+    jastip: {
+      qty: text(jastip.qty).replace(/[^\d]/g, ""),
+      total_harga_yuan: angka(jastip.total_harga_yuan).slice(0, BATAS.inputYuan),
+      berat_kg: angka(jastip.berat_kg).slice(0, BATAS.inputBerat),
+      hc_rate_per_kg: angka(jastip.hc_rate_per_kg).slice(0, BATAS.inputHcRate) || DEFAULT_HC_RATE,
+    },
   };
 }
 
-/** Ringkasan di tab draf, mis. "Siti, 2 barang". */
+/** Ringkasan di tab draf, mis. "Siti, 2 barang" atau "Siti, Jastip 25 pcs". */
 export function ringkasanDraf(values: OrderFormValues) {
   const nama = values.customer.nama.trim() || "Pemesan belum diisi";
+  if (values.tipePesanan === "JASTIP") {
+    const qty = readJastip(values.jastip).qty;
+    return qty ? `${nama}, Jastip ${qty} pcs` : `${nama}, Rincian Jastip`;
+  }
   return `${nama}, ${values.items.filter((it) => !itemKosong(it)).length} barang`;
 }
 

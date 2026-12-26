@@ -5,13 +5,14 @@ import Link from "next/link";
 import { Bars3Icon, BellIcon, ChevronDownIcon, MagnifyingGlassIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { openOrderModal } from "@/components/orders/open-order-modal";
 import { KursCapsule, KursChip, KursMenuSection } from "@/components/kurs/kurs-widget";
+import type { HcRateView } from "@/lib/hc/config";
 import type { KursView } from "@/lib/kurs/config";
 import { AppLogo } from "./app-logo";
 import type { ShellUser } from "./sidebar";
 
 const ROLE_LABEL = { admin: "Admin", tim: "Tim" } as const;
 
-function AccountMenu({ user, kurs }: { user: ShellUser; kurs: KursView }) {
+function AccountMenu({ user, kurs, hcRate }: { user: ShellUser; kurs: KursView; hcRate?: HcRateView }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -64,7 +65,7 @@ function AccountMenu({ user, kurs }: { user: ShellUser; kurs: KursView }) {
             <p className="text-xs text-gray-600">{ROLE_LABEL[user.role]}</p>
           </div>
           {/* Layar < 1280px: chip kurs lengkap tidak tampil, jadi detail dan kurs manual ada di sini */}
-          <KursMenuSection kurs={kurs} isAdmin={user.role === "admin"} onSaved={() => setOpen(false)} />
+          <KursMenuSection kurs={kurs} hcRate={hcRate} isAdmin={user.role === "admin"} onSaved={() => setOpen(false)} />
           <Link href="/profile" className={itemClass}>
             Profil
           </Link>
@@ -82,12 +83,14 @@ function AccountMenu({ user, kurs }: { user: ShellUser; kurs: KursView }) {
 export function Topbar({
   user,
   kurs,
+  hcRate,
   dpCount,
   onOpenMenu,
   menuButtonRef,
 }: {
   user: ShellUser;
   kurs: KursView;
+  hcRate?: HcRateView;
   /** Pesanan DP yang menunggu pelunasan. */
   dpCount: number;
   onOpenMenu: () => void;
@@ -154,9 +157,9 @@ export function Topbar({
           </Link>
 
           <KursCapsule kurs={kurs} />
-          <KursChip kurs={kurs} isAdmin={user.role === "admin"} />
+          <KursChip kurs={kurs} hcRate={hcRate} isAdmin={user.role === "admin"} />
 
-          <AccountMenu user={user} kurs={kurs} />
+          <AccountMenu user={user} kurs={kurs} hcRate={hcRate} />
         </div>
       </div>
     </div>

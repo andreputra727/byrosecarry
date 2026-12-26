@@ -11,9 +11,13 @@ export const BATAS = {
   hargaYuan: 1_000_000,
   qty: 10_000,
   ongkir: 100_000_000,
+  beratKg: 10_000,
+  hcRate: 10_000_000,
   rupiah: 9_999_999_999_999, // subtotal dan total tagihan, kolom decimal(15,2)
   inputYuan: 15,
   inputOngkir: 20,
+  inputBerat: 12,
+  inputHcRate: 15,
 } as const;
 
 const WA_PATTERN = /^628\d{8,11}$/;
@@ -60,6 +64,26 @@ export const parseOngkir = (raw: unknown) => {
   const text = parseOngkirText(raw);
   return text === null ? Number.NaN : Number(text);
 };
+
+/** Berat kg: format angka Indonesia ("8,5" atau "8.5" atau "10"), boleh ada satuan "kg". Kosong/tidak sah → null. */
+export function parseBeratText(raw: unknown): string | null {
+  const s = String(raw ?? "").replace(/\s|kg/gi, "");
+  if (s === "") return null;
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d{1,2})?$/.test(s)) return s.replace(/\./g, "").replace(",", ".");
+  if (/^\d+([.,]\d{1,2})?$/.test(s)) return s.replace(",", ".");
+  return null;
+}
+
+/** Tarif HC (Rp/kg): Rupiah bulat seperti ongkir, tetapi wajib diisi (kosong → null). */
+export function parseHcRateText(raw: unknown): string | null {
+  const s = String(raw ?? "").replace(/\s|rp/gi, "");
+  if (s === "") return null;
+  if (!/^(\d+|[1-9]\d{0,2}(\.\d{3})+)(,0{1,2})?$/.test(s)) return null;
+  return s
+    .replace(/,0{1,2}$/, "")
+    .replace(/\./g, "")
+    .replace(/^0+(?=\d)/, "");
+}
 
 /** Qty: hanya digit. */
 export function parseQty(raw: unknown) {
