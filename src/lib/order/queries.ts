@@ -131,7 +131,12 @@ export const ORDER_ROW_SELECT = {
   kode: true,
   invoiceToken: true,
   tanggal: true,
+  tipePesanan: true,
   kursSnapshot: true,
+  jastipQty: true,
+  jastipBeratKg: true,
+  hcRateSnapshot: true,
+  biayaHcIdr: true,
   totalModalYuan: true,
   totalTagihan: true,
   statusBayar: true,
@@ -218,7 +223,12 @@ type RawExportOrder = {
   kode: string;
   invoice_token: string | null;
   tanggal: Date;
+  tipe_pesanan: "BARANG" | "JASTIP";
   kurs_snapshot: Prisma.Decimal;
+  jastip_qty: number | null;
+  jastip_berat_kg: Prisma.Decimal | null;
+  hc_rate_snapshot: Prisma.Decimal | null;
+  biaya_hc_idr: Prisma.Decimal | null;
   total_modal_yuan: Prisma.Decimal;
   total_tagihan: Prisma.Decimal;
   status_bayar: StatusBayar;
@@ -252,7 +262,9 @@ export async function exportOrders(filters: OrderFilters): Promise<OrderRow[]> {
   const where = orderWhereSql(filters);
   const [orders, items] = await Promise.all([
     prisma.$queryRaw<RawExportOrder[]>`
-      SELECT o.id, o.kode, o.invoice_token, o.tanggal, o.kurs_snapshot, o.total_modal_yuan, o.total_tagihan,
+      SELECT o.id, o.kode, o.invoice_token, o.tanggal, o.tipe_pesanan, o.kurs_snapshot,
+        o.jastip_qty, o.jastip_berat_kg, o.hc_rate_snapshot, o.biaya_hc_idr,
+        o.total_modal_yuan, o.total_tagihan,
         o.status_bayar, o.nominal_dp, o.status_kirim, o.resi_lokal, o.catatan,
         cu.id AS c_id, cu.nama AS c_nama, cu.whatsapp AS c_whatsapp, cu.alamat AS c_alamat, cu.catatan AS c_catatan
       FROM orders o JOIN customers cu ON cu.id = o.customer_id
@@ -280,7 +292,12 @@ export async function exportOrders(filters: OrderFilters): Promise<OrderRow[]> {
     kode: o.kode,
     invoiceToken: o.invoice_token,
     tanggal: o.tanggal,
+    tipePesanan: o.tipe_pesanan ?? "BARANG",
     kursSnapshot: o.kurs_snapshot,
+    jastipQty: o.jastip_qty === null ? null : Number(o.jastip_qty),
+    jastipBeratKg: o.jastip_berat_kg,
+    hcRateSnapshot: o.hc_rate_snapshot,
+    biayaHcIdr: o.biaya_hc_idr,
     totalModalYuan: o.total_modal_yuan,
     totalTagihan: o.total_tagihan,
     statusBayar: o.status_bayar,

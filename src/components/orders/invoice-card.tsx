@@ -1,10 +1,16 @@
-import { formatIdr, formatTanggalPanjang } from "@/lib/format";
+import Decimal from "decimal.js";
+import { formatBerat, formatIdr, formatInt, formatTanggalPanjang } from "@/lib/format";
 import { sisaTagihan } from "@/lib/order/status";
 import type { OrderRow } from "@/lib/order/queries";
 import { BayarBadge } from "./status-badge";
 
 /** Data invoice: sama untuk halaman pelanggan dan Detail Pesanan. Tidak memuat modal, kurs, atau profit. */
 export type InvoiceData = Pick<OrderRow, "kode" | "tanggal" | "totalTagihan" | "statusBayar" | "nominalDp"> & {
+  tipePesanan?: "BARANG" | "JASTIP";
+  jastipQty?: number | null;
+  jastipBeratKg?: OrderRow["jastipBeratKg"];
+  hcRateSnapshot?: OrderRow["hcRateSnapshot"];
+  biayaHcIdr?: OrderRow["biayaHcIdr"];
   customer: { nama: string; alamat: string | null };
   items: {
     namaBarang: string;
@@ -49,45 +55,84 @@ export function InvoiceCard({ order, preview = false }: { order: InvoiceData; pr
           )}
         </div>
 
-        {/* Di HP (< 640px) kolom Harga, Qty, dan Ongkir pindah ke baris kecil di bawah nama barang,
-            jadi tabel hanya dua kolom dan Subtotal selalu terlihat tanpa geser. */}
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-ink/10 text-start text-xs text-ink-muted">
-              <th className="py-2 pe-2 text-start font-medium">Barang</th>
-              <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Harga</th>
-              <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Qty</th>
-              <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Ongkir</th>
-              <th className="py-2 ps-2 text-end font-medium">Subtotal</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-ink/5">
-            {order.items.map((item, i) => (
-              <tr key={i}>
-                <td className="py-2 pe-2 align-top">
-                  <span className="wrap-anywhere">{item.namaBarang}</span>
-                  <span className="mt-0.5 block text-xs text-gray-600 sm:hidden">
-                    <span className="whitespace-nowrap">
-                      {formatIdr(item.hargaSatuanIdr)} × {item.qty}
+        {order.tipePesanan === "JASTIP" ? (() => {
+          const biayaHc = new Decimal(String(order.biayaHcIdr ?? 0));
+          const hargaBarang = new Decimal(String(order.totalTagihan)).minus(biayaHc);
+          return (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-ink/10 text-start text-xs text-ink-muted">
+                  <th className="py-2 pe-2 text-start font-medium">Ringkasan Belanja (Jastip)</th>
+                  <th className="py-2 ps-2 text-end font-medium">Subtotal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink/5">
+                <tr>
+                  <td className="py-2 pe-2 align-top">
+                    <span className="font-medium text-gray-900">Total Belanja Barang</span>
+                    <span className="mt-0.5 block text-xs text-gray-600">
+                      {formatInt(order.jastipQty ?? 0)} pcs
                     </span>
-                    {", "}
-                    <span className="whitespace-nowrap">Ongkir {formatIdr(item.ongkirIdr)}</span>
-                  </span>
-                </td>
-                <td className="hidden px-2 py-2 text-end align-top whitespace-nowrap sm:table-cell">
-                  {formatIdr(item.hargaSatuanIdr)}
-                </td>
-                <td className="hidden px-2 py-2 text-end align-top sm:table-cell">{item.qty}</td>
-                <td className="hidden px-2 py-2 text-end align-top whitespace-nowrap sm:table-cell">
-                  {formatIdr(item.ongkirIdr)}
-                </td>
-                <td className="py-2 ps-2 text-end align-top font-medium whitespace-nowrap">
-                  {formatIdr(item.subtotalIdr)}
-                </td>
+                  </td>
+                  <td className="py-2 ps-2 text-end align-top font-medium whitespace-nowrap">
+                    {formatIdr(hargaBarang)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 pe-2 align-top">
+                    <span className="font-medium text-gray-900">Biaya Hand Carry (Fee HC)</span>
+                    <span className="mt-0.5 block text-xs text-gray-600">
+                      {formatBerat(order.jastipBeratKg)} × {formatIdr(order.hcRateSnapshot)}/kg
+                    </span>
+                  </td>
+                  <td className="py-2 ps-2 text-end align-top font-medium whitespace-nowrap">
+                    {formatIdr(biayaHc)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          );
+        })() : (
+          /* Di HP (< 640px) kolom Harga, Qty, dan Ongkir pindah ke baris kecil di bawah nama barang,
+              jadi tabel hanya dua kolom dan Subtotal selalu terlihat tanpa geser. */
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-ink/10 text-start text-xs text-ink-muted">
+                <th className="py-2 pe-2 text-start font-medium">Barang</th>
+                <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Harga</th>
+                <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Qty</th>
+                <th className="hidden px-2 py-2 text-end font-medium sm:table-cell">Ongkir</th>
+                <th className="py-2 ps-2 text-end font-medium">Subtotal</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-ink/5">
+              {order.items.map((item, i) => (
+                <tr key={i}>
+                  <td className="py-2 pe-2 align-top">
+                    <span className="wrap-anywhere">{item.namaBarang}</span>
+                    <span className="mt-0.5 block text-xs text-gray-600 sm:hidden">
+                      <span className="whitespace-nowrap">
+                        {formatIdr(item.hargaSatuanIdr)} × {item.qty}
+                      </span>
+                      {", "}
+                      <span className="whitespace-nowrap">Ongkir {formatIdr(item.ongkirIdr)}</span>
+                    </span>
+                  </td>
+                  <td className="hidden px-2 py-2 text-end align-top whitespace-nowrap sm:table-cell">
+                    {formatIdr(item.hargaSatuanIdr)}
+                  </td>
+                  <td className="hidden px-2 py-2 text-end align-top sm:table-cell">{item.qty}</td>
+                  <td className="hidden px-2 py-2 text-end align-top whitespace-nowrap sm:table-cell">
+                    {formatIdr(item.ongkirIdr)}
+                  </td>
+                  <td className="py-2 ps-2 text-end align-top font-medium whitespace-nowrap">
+                    {formatIdr(item.subtotalIdr)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
 
         <dl className="ms-auto max-w-xs space-y-1 text-sm">
           <div className="flex justify-between text-base font-bold">

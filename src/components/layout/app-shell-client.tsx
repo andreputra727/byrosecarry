@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { OrderModal } from "@/components/orders/order-modal";
 import { Toast } from "@/components/ui/toast";
+import type { HcRateView } from "@/lib/hc/config";
 import type { KursView } from "@/lib/kurs/config";
 import { PageHeader } from "./page-header";
 import { type NavCounts, Sidebar, type ShellUser } from "./sidebar";
@@ -13,6 +14,7 @@ import { Topbar } from "./topbar";
 export function AppShellClient({
   user,
   kurs,
+  hcRate,
   counts,
   title,
   back,
@@ -22,6 +24,7 @@ export function AppShellClient({
 }: {
   user: ShellUser;
   kurs: KursView;
+  hcRate?: HcRateView;
   counts: NavCounts;
   title: string;
   back?: string;
@@ -89,6 +92,7 @@ export function AppShellClient({
             <Topbar
               user={user}
               kurs={kurs}
+              hcRate={hcRate}
               dpCount={counts.dp}
               onOpenMenu={() => setDrawerOpen(true)}
               menuButtonRef={menuButtonRef}
@@ -100,8 +104,8 @@ export function AppShellClient({
           </div>
         </div>
       </div>
-      <OrderModal userId={user.id} kurs={kurs.rate} />
-      <OrderModal userId={user.id} kurs={kurs.rate} mode="edit" />
+      <OrderModal userId={user.id} kurs={kurs.rate} hcRate={hcRate} />
+      <OrderModal userId={user.id} kurs={kurs.rate} hcRate={hcRate} mode="edit" />
       <Toast />
     </>
   );
