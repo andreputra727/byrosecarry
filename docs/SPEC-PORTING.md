@@ -1127,7 +1127,7 @@ Token: `--dur-micro` 150ms, `--dur-short` 200ms, `--dur-long` 250ms, `--ease-out
 
 ### 7.9 Gaya v2
 
-Satu gaya untuk semua halaman. Jika bagian lama `docs/desain/STYLE.md` bertentangan dengan § "Gaya v2" di file itu, § Gaya v2 yang berlaku. Berkas `docs/desain/referensi-warna-v2.png` di git berukuran 0 byte, jadi acuan visualnya adalah aplikasi yang berjalan.
+Satu gaya untuk semua halaman. Jika bagian lama `docs/desain/STYLE.md` bertentangan dengan § "Gaya v2" di file itu, § Gaya v2 yang berlaku. Acuan visualnya adalah aplikasi yang berjalan.
 
 **Token warna**
 
@@ -1706,23 +1706,12 @@ Tes: `tests/server/security.test.ts` dan `tests/e2e/security.spec.ts` (server ac
 
 | Bagian | Laravel | Next.js |
 |---|---|---|
-| Server | Apache Laragon (`jastip-china.test`) + `php artisan serve --host=<IP Tailscale> --port=8000` untuk tim | Satu server `node server.mjs` yang mendengarkan di `127.0.0.1`, `::1`, dan IP Tailscale sekaligus (tidak pernah `0.0.0.0`). Port **8000** sejak pindah 12 November 2026 (selama uji coba berdampingan 8001; docs/PERPINDAHAN.md). `jalankan.bat` Laravel tidak lagi menyalakan server tim |
+| Server | Apache Laragon (`jastip-china.test`) + `php artisan serve --host=<IP Tailscale> --port=8000` untuk tim | Satu server `node server.mjs` yang mendengarkan di `127.0.0.1`, `::1`, dan IP Tailscale sekaligus (tidak pernah `0.0.0.0`). Port **8000** sejak pindah 12 November 2026 (selama uji coba berdampingan 8001). `jalankan.bat` Laravel tidak lagi menyalakan server tim |
 | `jalankan.bat` | Cek web, cek database, hapus `public/hot`, cek build, Tailscale, ambil kurs, server tim di jendela terpisah, buka browser, scheduler di jendela utama | Cek Node, dependency, `.env`, database (`prisma migrate status`, pesan Prisma ditampilkan bila gagal), build otomatis bila `.next/BUILD_ID` belum ada atau kode lebih baru (`scripts/perlu-build.mjs`), Tailscale (`tailscale ip -4`, harus diawali `100.`), ambil kurs, scheduler di jendela terpisah (tidak dinyalakan dua kali), buka browser setelah server siap, server di jendela utama. Bila server sudah berjalan, hanya membuka browser. `jalankan.bat cek` hanya memeriksa |
 | Firewall | `firewall-tailscale.ps1` port 8000 | Skrip yang sama, bawaan port 8000. Nama aturan sama dengan Laravel, jadi menjalankannya mengganti aturan port 8000 lama. Aturan port 8001 sisa uji coba dihapus dengan `-Port 8001 -Hapus` |
 | Bila Tailscale mati | Jalan lokal + pesan | Sama |
 
-**Migrasi data** (`npm run migrasi:laravel`, `scripts/migrasi/laravel.ts`):
-- Database Laravel dibuka dengan koneksi `READ ONLY` (MySQL menolak semua tulisan) dalam satu snapshot; `CHECKSUM TABLE` sumber dibandingkan sebelum dan sesudah. Folder foto Laravel hanya dibaca.
-- `--dry-run`: hanya laporan. Migrasi sungguhan wajib menyebut `--tujuan=<database>`.
-- Disalin apa adanya: semua id, `kode`, `invoice_token`, `kurs_snapshot`, total (tidak dihitung ulang), tanggal dan waktu (dibaca sebagai teks dalam UTC), status, riwayat kurs, pengguna, PIC kunjungan. Hash password `$2y$` disalin ke `accounts` (`provider_id = credential`), jadi password lama tetap bisa dipakai. `email_verified_at` menjadi `email_verified`. `created_at`/`updated_at` pengguna yang kosong diisi dari kolom lain atau waktu migrasi pertama.
-- Data demo tidak dipindahkan, dengan aturan yang sama dengan `demo:clear` (`nama LIKE 'Demo %'`, beserta pesanan dan barangnya). Jumlahnya tampil di laporan.
-- Tidak dipindahkan: `sessions` (semua login ulang), `cache`, antrian Laravel, `password_reset_tokens`, `migrations`.
-- Aman dijalankan ulang: dicocokkan per id; baris sama dilewati, yang berubah diperbarui, semua dalam satu transaksi. Database tujuan yang belum pernah dimigrasi harus kosong; baris yang bukan dari Laravel (mis. akun seeder) membuat migrasi ditolak tanpa menulis apa pun. Penandanya baris `migrasi-laravel` di tabel `cache`.
-- `AUTO_INCREMENT` tujuan disamakan dengan Laravel, jadi pesanan baru melanjutkan nomor Laravel dan kode JST-CN pesanan demo tidak dipakai ulang.
-- Foto disalin dengan nama yang sama lalu disimpan ulang tanpa EXIF/GPS/XMP (pembersih yang sama dengan upload, `src/lib/photo-clean.ts`). File tujuan yang sudah ada tidak ditimpa.
-- Laporan verifikasi membandingkan Laravel di luar demo dengan Next.js: jumlah baris per tabel, checksum isi tiap tabel, Σ total_tagihan, Σ total_modal_yuan, Σ profit (dihitung MySQL dengan desimal), Σ nominal DP, dan jumlah per status bayar dan status kirim.
-
-Tes: `tests/server/migrasi-laravel.test.ts` (sumber tiruan berstruktur Laravel: dry-run tidak menulis, nilai disalin persis, demo tidak ikut, login dengan password lama, akun nonaktif tetap ditolak, dijalankan ulang tidak dobel, verifikasi sama, sumber tidak berubah dan koneksi menolak tulisan, foto tanpa EXIF, menolak tujuan berisi data lain, nomor pesanan melanjutkan Laravel).
+**Migrasi data dari Laravel:** tidak dipakai (pindah dengan pilihan mulai bersih). Skripnya sudah dihapus dari repo.
 
 ---
 
@@ -1918,7 +1907,7 @@ Tes: `tests/e2e/order-modal.spec.ts` (Pelanggan Baru/Pelanggan Lama, teks simpan
 
 ### 11.13 Pindah ke port 8000 dan alamat tetap link invoice
 
-Dikerjakan 12 November 2026 (docs/PERPINDAHAN.md, pilihan mulai bersih: pesanan Laravel tidak dipindahkan, karena isinya hanya data demo dan satu pesanan uji).
+Dikerjakan 12 November 2026 (pilihan mulai bersih: pesanan Laravel tidak dipindahkan, karena isinya hanya data demo dan satu pesanan uji).
 
 | Bagian | Perilaku |
 |---|---|

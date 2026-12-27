@@ -1,13 +1,10 @@
 # Jastip China: Tracking & Operasional (versi Next.js)
 
 Web app internal jasa titip China → Indonesia: pesanan multi-item, kurs Yuan → Rupiah otomatis, tagihan WhatsApp,
-pelacakan status, katalog, kunjungan pabrik, dan ringkasan keuangan khusus owner. Port dari versi Laravel
-(`C:\laragon\www\jastip-china`) dengan fitur dan tampilan yang sama. Berjalan **lokal** di laptop ini; tim membuka
-lewat **Tailscale** di **`http://jastip:8000`**. Sejak 12 November 2026 versi ini yang dipakai sehari-hari; versi
-Laravel hanya cadangan (cara kembali: [docs/PERPINDAHAN.md](docs/PERPINDAHAN.md)).
+pelacakan status, katalog, kunjungan pabrik, dan ringkasan keuangan khusus owner. Berjalan **lokal** di laptop ini; tim membuka
+lewat **Tailscale** di **`http://jastip:8000`**.
 
-Dokumen lain: perilaku lengkap di [docs/SPEC-PORTING.md](docs/SPEC-PORTING.md) · catatan pindah dari Laravel di
-[docs/PERPINDAHAN.md](docs/PERPINDAHAN.md) · tampilan di
+Dokumen lain: perilaku lengkap di [docs/SPEC-PORTING.md](docs/SPEC-PORTING.md) · tampilan di
 [docs/desain/STYLE.md](docs/desain/STYLE.md).
 
 ## Menjalankan sehari-hari
@@ -34,8 +31,7 @@ Bila `jalankan.bat` diklik lagi saat server sudah jalan:
 `jalankan.bat cek` juga memberi peringatan bila server yang sedang jalan memakai build lama.
 Mengecek kesiapan tanpa menyalakan apa pun: `jalankan.bat cek` dari Command Prompt.
 
-Aplikasi memakai **port 8000** (sama dengan alamat versi Laravel dulu, jadi tim memakai link yang sama).
-`jalankan.bat` versi Laravel tidak lagi menyalakan server tim, jadi keduanya tidak bentrok.
+Aplikasi memakai **port 8000**.
 
 Tanpa scheduler pun kurs tetap diperbarui saat halaman dibuka dan kurs terakhir sudah lebih dari 60 menit. Bila API kurs
 gagal, aplikasi memakai kurs terakhir dengan badge **"Mode Fallback: Kurs Terakhir"**; admin bisa mengisi kurs manual.
@@ -64,14 +60,12 @@ Tailscale (`100.64.0.0/10`):
 
 ```powershell
 # Start → ketik "PowerShell" → klik kanan → Run as administrator, lalu:
-cd C:\laragon\www\jastip-china-next
+cd C:\laragon\www\jastip-china
 powershell -ExecutionPolicy Bypass -File .\firewall-tailscale.ps1
-# hapus aturan port 8001 sisa masa uji coba:
-powershell -ExecutionPolicy Bypass -File .\firewall-tailscale.ps1 -Port 8001 -Hapus
 # menghapus aturan port 8000:  powershell -ExecutionPolicy Bypass -File .\firewall-tailscale.ps1 -Hapus
 ```
 
-Nama aturannya sama dengan versi Laravel, jadi menjalankannya mengganti aturan port 8000 lama tanpa dobel.
+Aman dijalankan ulang: aturan port 8000 yang lama diganti, tidak dobel.
 
 Saat pertama dijalankan Windows bisa menampilkan peringatan firewall untuk Node.js; aturan blokir di atas tetap menang.
 
@@ -82,15 +76,13 @@ Catatan:
 - Login berlaku per alamat. Pindah dari `http://jastip:8000` ke IP Tailscale atau `localhost` berarti login sekali lagi.
 - Link invoice (detail pesanan dan pesan WhatsApp) selalu **`http://jastip:8000/invoice/…`**, walau admin membuka
   aplikasi dari `localhost`: `jalankan.bat` mengisi `INVOICE_BASE_URL` dari nama Tailscale. Bila Tailscale belum
-  terhubung, link mengikuti alamat yang sedang dibuka. Pelanggan di luar jaringan Tailscale tidak bisa membukanya
-  (sama dengan versi Laravel).
+  terhubung, link mengikuti alamat yang sedang dibuka. Pelanggan di luar jaringan Tailscale tidak bisa membukanya.
 
 ## Akun login
 
 - Akun hanya dibuat **admin** di menu **Pengguna**. Tidak ada pendaftaran mandiri.
 - Instalasi baru: `npm run db:seed` membuat **`admin@jastip.test`** (admin) dan **`tim@jastip.test`** (tim) dengan
-  password dari `SEED_ADMIN_PASSWORD` dan `SEED_TIM_PASSWORD` di `.env`. Setelah migrasi dari Laravel, akun dan
-  password lama yang dipakai (seeder tidak perlu dijalankan).
+  password dari `SEED_ADMIN_PASSWORD` dan `SEED_TIM_PASSWORD` di `.env`.
 - Ganti password lewat menu **Profil**. Password tidak dicatat di mana pun.
 
 | Role | Bisa |
@@ -123,7 +115,7 @@ backup\jastip_china_next_2026-11-12_14-30-05\
 - Folder `backup\` tidak masuk git (berisi data pelanggan). Salin sesekali ke flashdisk atau cloud pribadi.
 - Simpan juga salinan file `.env` di tempat aman (tidak ikut backup karena berisi rahasia).
 - Backup otomatis harian: Task Scheduler Windows → *Create Basic Task* → *Daily* → *Start a program*:
-  `C:\laragon\www\jastip-china-next\backup.bat`, argumen `diam`.
+  `C:\laragon\www\jastip-china\backup.bat`, argumen `diam`.
 
 **Restore** (mengembalikan data dari backup), dari Command Prompt di folder proyek:
 
@@ -140,24 +132,6 @@ npm run backup:restore -- backup\jastip_china_next_2026-11-12_14-30-05 --timpa
   `storage\uploads.sebelum-restore-<tanggal>`. Tidak ada data yang hilang.
 - Setelah restore, buka `jalankan.bat` lagi. Database percobaan bisa dihapus dari HeidiSQL Laragon.
 
-## Pindah dari versi Laravel (migrasi data)
-
-**Sudah selesai 12 November 2026 dengan pilihan mulai bersih:** pesanan Laravel tidak dipindahkan (isinya hanya data
-demo dan satu pesanan uji). Cara kembali ke Laravel ada di [docs/PERPINDAHAN.md](docs/PERPINDAHAN.md). Skrip migrasi
-tetap tersedia bila suatu saat data Laravel perlu dipindahkan:
-
-```
-npm run migrasi:laravel -- --dry-run                      laporan saja, tidak menulis apa pun
-npm run migrasi:laravel -- --tujuan=jastip_china_next     migrasi sungguhan
-```
-
-- Database `jastip_china` dan folder Laravel **hanya dibaca**.
-- Id, kode JST-CN, link invoice, kurs per pesanan, total, tanggal, status, riwayat kurs, pengguna (password lama tetap
-  bisa dipakai), dan PIC kunjungan disalin apa adanya. Foto disalin dan dibersihkan dari EXIF/GPS (hanya salinannya).
-- Data demo (pelanggan berawalan "Demo ") tidak ikut. Jumlahnya ditampilkan di laporan.
-- Aman dijalankan ulang (tidak dobel). Di akhir ada laporan verifikasi yang membandingkan jumlah baris, total tagihan,
-  modal, profit, dan status di kedua database.
-
 ## Instalasi pertama (komputer baru)
 
 Butuh Laragon (MySQL 8), Node.js 20 atau lebih baru, dan Tailscale. Di folder proyek:
@@ -166,7 +140,7 @@ Butuh Laragon (MySQL 8), Node.js 20 atau lebih baru, dan Tailscale. Di folder pr
 npm install
 copy .env.example .env          lalu isi BETTER_AUTH_SECRET (teks acak ≥ 32 karakter) dan password seeder
 npx prisma migrate deploy       membuat database jastip_china_next beserta tabelnya
-npm run db:seed                 akun admin & tim (lewati bila akan migrasi dari Laravel)
+npm run db:seed                 akun admin & tim
 npm run build
 ```
 

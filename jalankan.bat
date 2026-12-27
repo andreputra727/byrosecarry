@@ -13,7 +13,7 @@ setlocal
 title Jastip China - server (jangan ditutup)
 cd /d "%~dp0"
 
-REM Port 8000: alamat tim sejak pindah dari versi Laravel (docs\PERPINDAHAN.md, selesai 12 November 2026).
+REM Port 8000: alamat tim (http://jastip:8000).                                                           
 set "PORT=8000"
 set "URL=http://localhost:%PORT%"
 

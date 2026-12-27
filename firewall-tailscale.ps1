@@ -2,7 +2,7 @@
 <#
     Jastip China (Next.js) - aturan Windows Firewall untuk akses tim lewat Tailscale.
 
-    Port server (default 8000 sejak pindah dari versi Laravel, lihat docs\PERPINDAHAN.md) HANYA boleh diakses dari
+    Port server (default 8000) HANYA boleh diakses dari
     jaringan Tailscale (100.64.0.0/10).
     - Aturan IZINKAN : TCP <port> dari 100.64.0.0/10.
     - Aturan BLOKIR  : TCP <port> dari semua alamat IPv4 lain (Wi-Fi kafe/kantor, LAN). Di Windows Firewall aturan
@@ -12,7 +12,7 @@
 
     Cara menjalankan (sebagai Administrator):
       1. Klik Start, ketik "PowerShell", klik kanan > "Run as administrator".
-      2. cd C:\laragon\www\jastip-china-next
+      2. cd C:\laragon\www\jastip-china
       3. powershell -ExecutionPolicy Bypass -File .\firewall-tailscale.ps1
     Menghapus aturan:    powershell -ExecutionPolicy Bypass -File .\firewall-tailscale.ps1 -Hapus
     Hapus aturan port 8001 sisa masa uji coba:

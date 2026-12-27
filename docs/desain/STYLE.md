@@ -1,9 +1,7 @@
 # Panduan Gaya UI: BYROSECARRY
 
-Acuan visual (gaya final **v2**): [`referensi-warna-v2.png`](referensi-warna-v2.png). Gambar itu acuan **gaya warna, permukaan
-& layout**, bukan konten yang disalin (funnel, demografi, peta, sosial media di luar scope). Ungu di referensi diganti palette
-Palette proyek: ungu → berry, pink terang → pinkmist, peach → caramel, kuning → jasmine.
-Acuan awal [`dashboard-referensi.png`](dashboard-referensi.png) tetap berlaku untuk struktur modul Dashboard.
+Gaya final: **v2** + gaya glass. Acuan visualnya adalah aplikasi yang berjalan.
+Palette proyek: berry, pinkmist, caramel, jasmine.
 
 > Setiap halaman baru **wajib** memakai komponen Blade di bawah. Jangan menulis ulang kelas Tailwind untuk tombol,
 > kartu, badge, atau tabel. Kalau butuh variasi baru, tambahkan di komponennya, bukan di halaman.
@@ -45,7 +43,6 @@ Aturan:
 > **Catatan:** permukaan (kartu, sidebar, modal, tabel, badge, kotak ikon) di tabel berikut sudah digantikan
 > **§ Gaya glass** di bawah. Yang tetap dari gaya v2: kerangka, menu aktif berry, judul besar ink + role, tipografi.
 
-Referensi: `docs/desain/referensi-warna-v2.png` (hanya gaya warna & permukaan, bukan kontennya).
 Satu kerangka untuk **semua** halaman: `<x-app-layout>` selalu memasang `<body class="gaya-v2">` (tidak ada lagi gaya v1).
 Halaman tamu (login, lupa/reset password, `layouts/guest`) juga memakai `gaya-v2`: latar gradasi + panel identitas berry dan form (lihat § Halaman login).
 Gaya alternatif v3 (sidebar berry, tab lekuk) **tidak dipakai**; hanya diarsipkan di branch `gaya-warna-v3`.
