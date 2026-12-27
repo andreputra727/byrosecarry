@@ -28,7 +28,8 @@ import { type CreatedOrder, type EditOrderData, createOrder, updateOrder } from 
 import { Badge } from "@/components/ui/badge";
 import { showToast } from "@/components/ui/toast";
 import type { CatalogOption } from "@/lib/catalog";
-import { formatIdr, formatKurs, formatYuan } from "@/lib/format";
+import { formatBerat, formatIdr, formatKurs, formatYuan } from "@/lib/format";
+import { DEFAULT_HC_RATE, type HcRateView, resolveHcRateForDate } from "@/lib/hc/config";
 import {
   type OrderFormValues,
   type Prefill,
@@ -44,14 +45,16 @@ import {
   emptyCustomer,
   emptyForm,
   emptyItem,
+  emptyJastip,
   formErrors,
   hargaSatuanItem,
+  orderTotals,
   pesanStatus,
+  readJastip,
   restoreDraft,
   ringkasanDraf,
   serializeDraft,
   subtotalItem,
-  totals,
 } from "@/lib/order/form";
 import { BATAS, saring, type SARINGAN } from "@/lib/order/parse";
 import { useHydrated } from "@/lib/use-hydrated";
@@ -98,20 +101,26 @@ function tolakHurufAngka(event: ReactKeyboardEvent<HTMLInputElement>) {
 const isianNormal = (v: OrderFormValues) =>
   JSON.stringify({
     mode: v.mode,
+    tipePesanan: v.tipePesanan,
     customer: v.customer,
     tanggal: v.tanggal,
     catatan: v.catatan,
     items: v.items.map(({ nama_barang, harga_yuan, qty, fee_persen, ongkir_idr }) => ({ nama_barang, harga_yuan, qty, fee_persen, ongkir_idr })),
+    jastip: v.jastip,
   });
 
-/** Isian modal dari pesanan yang diedit: pelanggan terpilih dari CRM, barang apa adanya. */
-const valuesFromEdit = (data: EditOrderData): OrderFormValues => ({
+/** Isian modal dari pesanan yang diedit: pelanggan terpilih dari CRM, barang/jastip apa adanya. */
+const valuesFromEdit = (data: EditOrderData, fallbackHcRate: string): OrderFormValues => ({
   mode: "crm",
+  tipePesanan: data.tipe_pesanan ?? "BARANG",
   customer: { ...data.customer },
   tanggal: data.tanggal,
   catatan: data.catatan,
-  items: data.items.map((item) => ({ ...item })),
+  items: data.items.length > 0 ? data.items.map((item) => ({ ...item })) : [emptyItem()],
+  jastip: data.jastip ? { ...data.jastip } : emptyJastip(fallbackHcRate),
 });
+
+const FALLBACK_HC: HcRateView = { currentRate: DEFAULT_HC_RATE, effectiveFrom: null, history: [] };
 
 /**
  * Modal Buat Pesanan (SPEC § 1.2, § 3.2–3.5, § 8.4). Dipasang sekali di kerangka halaman login dan
@@ -123,26 +132,32 @@ const valuesFromEdit = (data: EditOrderData): OrderFormValues => ({
 export function OrderModal({
   userId,
   kurs: kursProp,
+  hcRate = FALLBACK_HC,
   mode = "create",
 }: {
   userId: number;
   kurs: string | null;
+  hcRate?: HcRateView;
   mode?: "create" | "edit";
 }) {
   const hydrated = useHydrated();
   const key = draftKey(userId);
   const isEdit = mode === "edit";
   const router = useRouter();
+  const defaultHcRate = hcRate.currentRate || DEFAULT_HC_RATE;
 
   // Draf dibaca saat render pertama di browser. Modal dan tab draf baru tampil setelah hydrated,
   // jadi HTML dari server tetap sama.
   const [initial] = useState<OrderFormValues>(() =>
-    isEdit || typeof window === "undefined" ? emptyForm() : (restoreDraft(storage.read(key)) ?? emptyForm()),
+    isEdit || typeof window === "undefined"
+      ? emptyForm(defaultHcRate)
+      : (restoreDraft(storage.read(key)) ?? emptyForm(defaultHcRate)),
   );
   const [edit, setEdit] = useState<EditOrderData | null>(null);
   const { register, control, getValues, setValue, reset } = useForm<OrderFormValues>({ defaultValues: initial });
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
   const values = useWatch({ control }) as OrderFormValues;
+  const [customHcRate, setCustomHcRate] = useState(false);
 
   // Kurs mengikuti header; setelah server menolak karena kurs berubah, kurs terbaru dari server dipakai.
   const [kurs, setKurs] = useState(kursProp);
@@ -191,7 +206,7 @@ export function OrderModal({
   const kursDipakai = isEdit ? (edit?.kurs ?? null) : kurs;
   const locked = Boolean(edit?.barang_terkunci);
   const errors = formErrors(values, kursDipakai);
-  const { totalTagihan, totalModalYuan } = totals(values.items, kursDipakai);
+  const { totalTagihan, totalModalYuan, biayaHcIdr, hargaBarangIdr } = orderTotals(values, kursDipakai);
   // DP: total baru harus tetap lebih besar dari uang yang sudah dibayar.
   const dpError =
     edit?.status_bayar === "DP" && edit.nominal_dp && !locked && !totalTagihan.gt(edit.nominal_dp)
@@ -199,10 +214,21 @@ export function OrderModal({
       : "";
   const isValid = Object.keys(errors).length === 0 && !dpError;
   // Sudah ada isian (Buat) atau ada yang diubah sejak modal Edit dibuka: tombol X minta konfirmasi dulu.
-  const berubah = isEdit ? Boolean(edit) && isianNormal(values) !== isianNormal(valuesFromEdit(edit!)) : adaDraf(values);
+  const berubah = isEdit
+    ? Boolean(edit) && isianNormal(values) !== isianNormal(valuesFromEdit(edit!, defaultHcRate))
+    : adaDraf(values);
   const shownTagihan = useTween(totalTagihan.toNumber());
   const shownModalYuan = useTween(totalModalYuan.toNumber());
   const draftJson = success ? "" : serializeDraft(values);
+
+  // Setiap perubahan tanggal pesanan di mode Buat Pesanan otomatis menyesuaikan Tarif Fee HC sesuai riwayat tanggal.
+  useEffect(() => {
+    if (isEdit || customHcRate || !values.tanggal) return;
+    const resolved = resolveHcRateForDate(hcRate.history, values.tanggal);
+    if (values.jastip?.hc_rate_per_kg !== resolved) {
+      setValue("jastip.hc_rate_per_kg", resolved);
+    }
+  }, [isEdit, customHcRate, values.tanggal, values.jastip?.hc_rate_per_kg, hcRate.history, setValue]);
 
   // Setiap perubahan isian langsung disimpan; draf dihapus bila kosong atau pesanan sudah tersimpan.
   useEffect(() => {
@@ -212,7 +238,8 @@ export function OrderModal({
   // ---------- Buka dan tutup ----------
 
   function resetForm() {
-    reset(emptyForm());
+    reset(emptyForm(defaultHcRate));
+    setCustomHcRate(false);
     setTouched(false);
     setServerErrors({});
     setNotice("");
@@ -227,12 +254,12 @@ export function OrderModal({
   function openModal(prefill: Prefill) {
     clearTimeout(closeTimer.current);
     // Draf yang belum disimpan selalu dipertahankan; diulang dari awal hanya setelah pesanan tersimpan.
-    const base = success ? emptyForm() : getValues();
+    const base = success ? emptyForm(defaultHcRate) : getValues();
     if (success) resetForm();
     setInfoDraf("");
     if (prefill.nama_barang || prefill.harga_yuan) {
       const { items, info } = addPrefill(base, prefill);
-      reset({ ...base, items });
+      reset({ ...base, tipePesanan: "BARANG", items });
       setInfoDraf(info);
     }
     if (phase !== "open") openerRef.current = document.activeElement as HTMLElement | null;
@@ -248,7 +275,7 @@ export function OrderModal({
       return;
     }
     resetForm();
-    reset(valuesFromEdit(data));
+    reset(valuesFromEdit(data, resolveHcRateForDate(hcRate.history, data.tanggal)));
     setEdit(data);
     if (phase !== "open") openerRef.current = document.activeElement as HTMLElement | null;
     appRoot()?.setAttribute("inert", "");
@@ -895,29 +922,55 @@ export function OrderModal({
                     )}
                   </section>
 
-                  {/* Tanggal */}
-                  <div className="max-w-xs">
-                    <label className="field-label" htmlFor="om-tanggal">
-                      Tanggal pesanan
-                    </label>
-                    <Input
-                      id="om-tanggal"
-                      type="date"
-                      error={(touched && errors.tanggal) || server("tanggal")}
-                      {...register("tanggal")}
-                    />
-                    <FieldError
-                      id="om-tanggal"
-                      message={server("tanggal") || (touched && errors.tanggal ? "Tanggal wajib diisi" : "")}
-                    />
+                  {/* Tanggal & Pilihan Mode Rincian */}
+                  <div className="grid gap-3 sm:grid-cols-2 sm:max-w-xl">
+                    <div>
+                      <label className="field-label" htmlFor="om-tanggal">
+                        Tanggal pesanan
+                      </label>
+                      <Input
+                        id="om-tanggal"
+                        type="date"
+                        error={(touched && errors.tanggal) || server("tanggal")}
+                        {...register("tanggal")}
+                      />
+                      <FieldError
+                        id="om-tanggal"
+                        message={server("tanggal") || (touched && errors.tanggal ? "Tanggal wajib diisi" : "")}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="om-tipe-pesanan">
+                        Jenis rincian
+                      </label>
+                      <select
+                        id="om-tipe-pesanan"
+                        disabled={locked}
+                        value={values.tipePesanan ?? "BARANG"}
+                        onChange={(e) => {
+                          const next = e.target.value === "JASTIP" ? "JASTIP" : "BARANG";
+                          setValue("tipePesanan", next, { shouldDirty: true });
+                          if (next === "JASTIP" && !values.jastip?.hc_rate_per_kg) {
+                            setValue("jastip.hc_rate_per_kg", resolveHcRateForDate(hcRate.history, values.tanggal), {
+                              shouldDirty: true,
+                            });
+                          }
+                          isianBerubah();
+                        }}
+                        className="field mt-1"
+                      >
+                        <option value="BARANG">Rincian Barang</option>
+                        <option value="JASTIP">Rincian Jastip</option>
+                      </select>
+                    </div>
                   </div>
 
-                  {/* Barang */}
+                  {/* Barang atau Ringkasan Belanja (Jastip) */}
                   <section className="space-y-3" aria-labelledby="om-barang">
                     <h3 id="om-barang" className="card-title">
-                      Rincian Barang
+                      {values.tipePesanan === "JASTIP" ? "Ringkasan Belanja" : "Rincian Barang"}
                     </h3>
-                    {infoDraf && (
+                    {infoDraf && values.tipePesanan !== "JASTIP" && (
                       <p className="text-sm text-success-700" role="status">
                         {infoDraf}
                       </p>
@@ -932,205 +985,371 @@ export function OrderModal({
                       </p>
                     )}
 
-                    <div
-                      className="hidden grid-cols-12 gap-2 px-1 text-xs font-semibold text-gray-600 lg:grid"
-                      aria-hidden
-                    >
-                      <div className="col-span-3">Nama barang</div>
-                      <div className="col-span-2">Harga beli (¥)</div>
-                      <div className="col-span-1">Qty</div>
-                      <div className="col-span-1">Fee %</div>
-                      <div className="col-span-2">Ongkir (Rp)</div>
-                      <div className="col-span-2 text-end">Harga satuan / Subtotal</div>
-                      <div className="col-span-1" />
-                    </div>
-
-                    {fields.map((field, i) => {
-                      const item = values.items[i] ?? field;
-                      const yuanBacaan = bacaanYuan(item.harga_yuan);
-                      const ongkirBacaan = bacaanOngkir(item.ongkir_idr);
-                      const itemError = (kolom: string) => galat(`items.${i}.${kolom}`);
-                      const subtotalError = errors[`items.${i}.subtotal`];
+                    {values.tipePesanan === "JASTIP" ? (() => {
+                      const j = values.jastip ?? emptyJastip(defaultHcRate);
+                      const parsed = readJastip(j);
+                      const yuanBacaan = bacaanYuan(j.total_harga_yuan);
+                      const rateBacaan = bacaanOngkir(j.hc_rate_per_kg);
+                      const hcField = filtered(register("jastip.hc_rate_per_kg"), "angka", "hcRate");
                       return (
-                        <div
-                          key={field.id}
-                          className={`grid grid-cols-2 gap-2 rounded-2xl border border-gray-100 p-3 lg:grid-cols-12 lg:items-start lg:border-0 lg:p-1 ${item.baru ? "anim-item-in" : ""}`}
-                        >
-                          <div className="col-span-2 lg:col-span-3">
-                            <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-nama-${i}`}>
-                              Nama barang
-                            </label>
-                            <Input
-                              id={`om-nama-${i}`}
-                              readOnly={locked}
-                              type="text"
-                              maxLength={BATAS.teks}
-                              error={itemError("nama_barang")}
-                              {...register(`items.${i}.nama_barang`)}
-                            />
-                            <FieldError id={`om-nama-${i}`} message={itemError("nama_barang")} />
-                            {!locked && (
-                              <button
-                                id={`om-katalog-btn-${i}`}
-                                type="button"
-                                onClick={() => setKatalogRow(katalogRow === i ? null : i)}
-                                aria-expanded={katalogRow === i}
-                                aria-controls={katalogRow === i ? `om-katalog-${i + 1}` : undefined}
-                                aria-label={`Katalog untuk barang ${i + 1}`}
-                                className="tautan-sentuh mt-1 inline-flex items-center gap-1 rounded-md px-1 text-xs font-medium text-berry-700 hover:underline"
-                              >
-                                <BookOpenIcon className="h-3.5 w-3.5" aria-hidden />
-                                Katalog
-                              </button>
-                            )}
+                        <div className="space-y-4">
+                          <p className="text-xs text-gray-600">
+                            Masukkan total belanja pelanggan, tidak perlu input nama barang satu per satu.
+                          </p>
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <div>
+                              <label className="field-label" htmlFor="om-jastip-qty">
+                                Total barang (kuantitas)
+                              </label>
+                              <div className="relative">
+                                <Input
+                                  id="om-jastip-qty"
+                                  readOnly={locked}
+                                  type="number"
+                                  min={1}
+                                  max={BATAS.qty}
+                                  step={1}
+                                  inputMode="numeric"
+                                  placeholder="25"
+                                  className="pe-12 tabular-nums"
+                                  onKeyDown={tolakHurufAngka}
+                                  error={galat("jastip.qty") || server("jastip_qty")}
+                                  {...register("jastip.qty")}
+                                />
+                                <span className="pointer-events-none absolute inset-e-3 top-1/2 -translate-y-1/2 pt-1 text-xs font-medium text-gray-500">
+                                  pcs
+                                </span>
+                              </div>
+                              <FieldError id="om-jastip-qty" message={galat("jastip.qty") || server("jastip_qty")} />
+                            </div>
+
+                            <div>
+                              <label className="field-label" htmlFor="om-jastip-yuan">
+                                Total harga barang (¥)
+                              </label>
+                              <Input
+                                id="om-jastip-yuan"
+                                readOnly={locked}
+                                type="text"
+                                inputMode="decimal"
+                                maxLength={BATAS.inputYuan}
+                                placeholder="1.250,00"
+                                className="tabular-nums"
+                                error={galat("jastip.total_harga_yuan") || server("jastip_harga_yuan")}
+                                {...filtered(register("jastip.total_harga_yuan"), "angka", "jastipYuan")}
+                              />
+                              {tolakan.jastipYuan && (
+                                <p className="mt-1 text-xs text-gray-600" role="status">
+                                  Hanya angka, titik, dan koma.
+                                </p>
+                              )}
+                              {yuanBacaan && !galat("jastip.total_harga_yuan") && (
+                                <p className="mt-1 text-xs text-gray-600">= {formatYuan(yuanBacaan)}</p>
+                              )}
+                              <FieldError
+                                id="om-jastip-yuan"
+                                message={galat("jastip.total_harga_yuan") || server("jastip_harga_yuan")}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="field-label" htmlFor="om-jastip-berat">
+                                Total berat (kg)
+                              </label>
+                              <div className="relative">
+                                <Input
+                                  id="om-jastip-berat"
+                                  readOnly={locked}
+                                  type="text"
+                                  inputMode="decimal"
+                                  maxLength={BATAS.inputBerat}
+                                  placeholder="8,5"
+                                  className="pe-10 tabular-nums"
+                                  error={galat("jastip.berat_kg") || server("jastip_berat_kg")}
+                                  {...filtered(register("jastip.berat_kg"), "angka", "jastipBerat")}
+                                />
+                                <span className="pointer-events-none absolute inset-e-3 top-1/2 -translate-y-1/2 pt-1 text-xs font-medium text-gray-500">
+                                  kg
+                                </span>
+                              </div>
+                              {tolakan.jastipBerat && (
+                                <p className="mt-1 text-xs text-gray-600" role="status">
+                                  Hanya angka, titik, dan koma.
+                                </p>
+                              )}
+                              <FieldError
+                                id="om-jastip-berat"
+                                message={galat("jastip.berat_kg") || server("jastip_berat_kg")}
+                              />
+                            </div>
                           </div>
-                          <div className="lg:col-span-2">
-                            <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-yuan-${i}`}>
-                              Harga beli (¥)
-                            </label>
-                            <Input
-                              id={`om-yuan-${i}`}
-                              readOnly={locked}
-                              type="text"
-                              inputMode="decimal"
-                              maxLength={BATAS.inputYuan}
-                              placeholder="0,00"
-                              className="tabular-nums"
-                              error={itemError("harga_yuan")}
-                              {...filtered(register(`items.${i}.harga_yuan`), "angka", `yuan${field.id}`)}
-                            />
-                            {tolakan[`yuan${field.id}`] && (
-                              <p className="mt-1 text-xs text-gray-600" role="status">
-                                Hanya angka, titik, dan koma.
-                              </p>
-                            )}
-                            {yuanBacaan && !itemError("harga_yuan") && (
-                              <p className="mt-1 text-xs text-gray-600">= {formatYuan(yuanBacaan)}</p>
-                            )}
-                            <FieldError id={`om-yuan-${i}`} message={itemError("harga_yuan")} />
+
+                          {/* Perhitungan Fee HC */}
+                          <div className="rounded-2xl border border-pinkmist/30 bg-white/70 p-4 space-y-3">
+                            <h4 className="text-sm font-bold text-berry-700">Perhitungan Fee HC</h4>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div>
+                                <label className="field-label" htmlFor="om-jastip-rate">
+                                  Tarif berat / kg (Rp)
+                                </label>
+                                <Input
+                                  id="om-jastip-rate"
+                                  readOnly={locked}
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={BATAS.inputHcRate}
+                                  placeholder="35.000"
+                                  className="tabular-nums"
+                                  error={galat("jastip.hc_rate_per_kg") || server("hc_rate_per_kg")}
+                                  {...hcField}
+                                  onChange={(e) => {
+                                    setCustomHcRate(true);
+                                    return hcField.onChange(e);
+                                  }}
+                                />
+                                {rateBacaan && !galat("jastip.hc_rate_per_kg") && (
+                                  <p className="mt-1 text-xs text-gray-600">= {formatIdr(rateBacaan)} / kg</p>
+                                )}
+                                <p className="mt-1 text-[11px] text-gray-600">
+                                  Tersimpan otomatis sesuai tanggal pesanan; perubahan tarif nanti tidak mengubah pesanan ini.
+                                </p>
+                                <FieldError
+                                  id="om-jastip-rate"
+                                  message={galat("jastip.hc_rate_per_kg") || server("hc_rate_per_kg")}
+                                />
+                              </div>
+
+                              <div className="rounded-xl bg-blush/40 px-4 py-3 flex flex-col justify-center">
+                                <p className="text-xs font-medium text-gray-600">Total biaya berat / HC</p>
+                                <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-900" data-testid="om-biaya-hc">
+                                  {formatIdr(biayaHcIdr)}
+                                </p>
+                                <p className="mt-0.5 text-xs tabular-nums text-gray-600">
+                                  {parsed.berat ? formatBerat(parsed.berat) : "0 kg"} ×{" "}
+                                  {parsed.rate ? formatIdr(parsed.rate) : "Rp 0"}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Ringkasan komponen tagihan */}
+                            <dl className="space-y-1.5 border-t border-pinkmist/20 pt-3 text-sm">
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-gray-600">
+                                  Total harga barang ({formatYuan(totalModalYuan)} × kurs)
+                                </dt>
+                                <dd className="font-medium tabular-nums text-gray-900">{formatIdr(hargaBarangIdr)}</dd>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-gray-600">Biaya HC</dt>
+                                <dd className="font-medium tabular-nums text-gray-900">{formatIdr(biayaHcIdr)}</dd>
+                              </div>
+                            </dl>
                           </div>
-                          <div className="lg:col-span-1">
-                            <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-qty-${i}`}>
-                              Qty
-                            </label>
-                            <Input
-                              id={`om-qty-${i}`}
-                              readOnly={locked}
-                              type="number"
-                              min={1}
-                              max={BATAS.qty}
-                              step={1}
-                              inputMode="numeric"
-                              className="tabular-nums"
-                              onKeyDown={tolakHurufAngka}
-                              error={itemError("qty")}
-                              {...register(`items.${i}.qty`)}
-                            />
-                            <FieldError id={`om-qty-${i}`} message={itemError("qty")} />
-                          </div>
-                          <div className="lg:col-span-1">
-                            <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-fee-${i}`}>
-                              Fee %
-                            </label>
-                            <Input
-                              id={`om-fee-${i}`}
-                              readOnly={locked}
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={1}
-                              inputMode="decimal"
-                              placeholder="%"
-                              className="tabular-nums"
-                              onKeyDown={tolakHurufAngka}
-                              error={itemError("fee_persen")}
-                              {...register(`items.${i}.fee_persen`)}
-                            />
-                            <FieldError id={`om-fee-${i}`} message={itemError("fee_persen")} />
-                          </div>
-                          <div className="lg:col-span-2">
-                            <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-ongkir-${i}`}>
-                              Ongkir (Rp)
-                            </label>
-                            <Input
-                              id={`om-ongkir-${i}`}
-                              readOnly={locked}
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={BATAS.inputOngkir}
-                              placeholder="0"
-                              className="tabular-nums"
-                              error={itemError("ongkir_idr")}
-                              {...filtered(register(`items.${i}.ongkir_idr`), "angka", `ongkir${field.id}`)}
-                            />
-                            {tolakan[`ongkir${field.id}`] && (
-                              <p className="mt-1 text-xs text-gray-600" role="status">
-                                Hanya angka, titik, dan koma.
-                              </p>
-                            )}
-                            {ongkirBacaan && !itemError("ongkir_idr") && (
-                              <p className="mt-1 text-xs text-gray-600">= {formatIdr(ongkirBacaan)}</p>
-                            )}
-                            <FieldError id={`om-ongkir-${i}`} message={itemError("ongkir_idr")} />
-                          </div>
-                          <div className="col-span-2 flex items-baseline justify-between gap-2 text-sm lg:col-span-2 lg:block lg:pt-1 lg:text-end">
-                            <p className="whitespace-nowrap text-gray-600" data-testid={`om-satuan-${i}`}>
-                              {formatIdr(hargaSatuanItem(item, kursDipakai))} /pcs
-                            </p>
-                            <p className="font-semibold text-gray-900 wrap-anywhere" data-testid={`om-subtotal-${i}`}>
-                              {formatIdr(subtotalItem(item, kursDipakai))}
-                            </p>
-                            {subtotalError && <p className="text-xs text-red-600">{subtotalError}</p>}
-                          </div>
-                          <div className="col-span-2 text-end lg:col-span-1 lg:pt-1">
-                            {fields.length > 1 && !locked && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setKatalogRow(null);
-                                  remove(i);
-                                }}
-                                title={`Hapus barang ${i + 1}`}
-                                aria-label={`Hapus barang ${i + 1}`}
-                                className="btn btn-sm modal-hapus h-8 w-8 p-0"
-                              >
-                                <TrashIcon className="h-4 w-4" aria-hidden />
-                              </button>
-                            )}
-                          </div>
-                          {katalogRow === i && !locked && (
-                            <CatalogPicker
-                              rowNumber={i + 1}
-                              rowName={item.nama_barang.trim()}
-                              rowFilled={barisBerisi(item)}
-                              itemCount={fields.length}
-                              onPick={pilihKatalog}
-                              onClose={() => {
-                                setKatalogRow(null);
-                                requestAnimationFrame(() => document.getElementById(`om-katalog-btn-${i}`)?.focus());
-                              }}
-                            />
-                          )}
                         </div>
                       );
-                    })}
+                    })() : (
+                      <>
+                        <div
+                          className="hidden grid-cols-12 gap-2 px-1 text-xs font-semibold text-gray-600 lg:grid"
+                          aria-hidden
+                        >
+                          <div className="col-span-3">Nama barang</div>
+                          <div className="col-span-2">Harga beli (¥)</div>
+                          <div className="col-span-1">Qty</div>
+                          <div className="col-span-1">Fee %</div>
+                          <div className="col-span-2">Ongkir (Rp)</div>
+                          <div className="col-span-2 text-end">Harga satuan / Subtotal</div>
+                          <div className="col-span-1" />
+                        </div>
 
-                    <div className={`flex flex-wrap items-center gap-3 ${locked ? "hidden" : ""}`}>
-                      <button
-                        type="button"
-                        onClick={addItem}
-                        disabled={fields.length >= BATAS.item}
-                        className="btn-outline border-dashed"
-                      >
-                        <PlusIcon className="h-4 w-4" aria-hidden />
-                        Tambah Barang
-                      </button>
-                      {fields.length >= BATAS.item && (
-                        <p className="text-xs text-gray-600">
-                          Maksimal 50 barang per pesanan. Buat pesanan baru untuk barang berikutnya.
-                        </p>
-                      )}
-                    </div>
+                        {fields.map((field, i) => {
+                          const item = values.items[i] ?? field;
+                          const yuanBacaan = bacaanYuan(item.harga_yuan);
+                          const ongkirBacaan = bacaanOngkir(item.ongkir_idr);
+                          const itemError = (kolom: string) => galat(`items.${i}.${kolom}`);
+                          const subtotalError = errors[`items.${i}.subtotal`];
+                          return (
+                            <div
+                              key={field.id}
+                              className={`grid grid-cols-2 gap-2 rounded-2xl border border-gray-100 p-3 lg:grid-cols-12 lg:items-start lg:border-0 lg:p-1 ${item.baru ? "anim-item-in" : ""}`}
+                            >
+                              <div className="col-span-2 lg:col-span-3">
+                                <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-nama-${i}`}>
+                                  Nama barang
+                                </label>
+                                <Input
+                                  id={`om-nama-${i}`}
+                                  readOnly={locked}
+                                  type="text"
+                                  maxLength={BATAS.teks}
+                                  error={itemError("nama_barang")}
+                                  {...register(`items.${i}.nama_barang`)}
+                                />
+                                <FieldError id={`om-nama-${i}`} message={itemError("nama_barang")} />
+                                {!locked && (
+                                  <button
+                                    id={`om-katalog-btn-${i}`}
+                                    type="button"
+                                    onClick={() => setKatalogRow(katalogRow === i ? null : i)}
+                                    aria-expanded={katalogRow === i}
+                                    aria-controls={katalogRow === i ? `om-katalog-${i + 1}` : undefined}
+                                    aria-label={`Katalog untuk barang ${i + 1}`}
+                                    className="tautan-sentuh mt-1 inline-flex items-center gap-1 rounded-md px-1 text-xs font-medium text-berry-700 hover:underline"
+                                  >
+                                    <BookOpenIcon className="h-3.5 w-3.5" aria-hidden />
+                                    Katalog
+                                  </button>
+                                )}
+                              </div>
+                              <div className="lg:col-span-2">
+                                <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-yuan-${i}`}>
+                                  Harga beli (¥)
+                                </label>
+                                <Input
+                                  id={`om-yuan-${i}`}
+                                  readOnly={locked}
+                                  type="text"
+                                  inputMode="decimal"
+                                  maxLength={BATAS.inputYuan}
+                                  placeholder="0,00"
+                                  className="tabular-nums"
+                                  error={itemError("harga_yuan")}
+                                  {...filtered(register(`items.${i}.harga_yuan`), "angka", `yuan${field.id}`)}
+                                />
+                                {tolakan[`yuan${field.id}`] && (
+                                  <p className="mt-1 text-xs text-gray-600" role="status">
+                                    Hanya angka, titik, dan koma.
+                                  </p>
+                                )}
+                                {yuanBacaan && !itemError("harga_yuan") && (
+                                  <p className="mt-1 text-xs text-gray-600">= {formatYuan(yuanBacaan)}</p>
+                                )}
+                                <FieldError id={`om-yuan-${i}`} message={itemError("harga_yuan")} />
+                              </div>
+                              <div className="lg:col-span-1">
+                                <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-qty-${i}`}>
+                                  Qty
+                                </label>
+                                <Input
+                                  id={`om-qty-${i}`}
+                                  readOnly={locked}
+                                  type="number"
+                                  min={1}
+                                  max={BATAS.qty}
+                                  step={1}
+                                  inputMode="numeric"
+                                  className="tabular-nums"
+                                  onKeyDown={tolakHurufAngka}
+                                  error={itemError("qty")}
+                                  {...register(`items.${i}.qty`)}
+                                />
+                                <FieldError id={`om-qty-${i}`} message={itemError("qty")} />
+                              </div>
+                              <div className="lg:col-span-1">
+                                <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-fee-${i}`}>
+                                  Fee %
+                                </label>
+                                <Input
+                                  id={`om-fee-${i}`}
+                                  readOnly={locked}
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={1}
+                                  inputMode="decimal"
+                                  placeholder="%"
+                                  className="tabular-nums"
+                                  onKeyDown={tolakHurufAngka}
+                                  error={itemError("fee_persen")}
+                                  {...register(`items.${i}.fee_persen`)}
+                                />
+                                <FieldError id={`om-fee-${i}`} message={itemError("fee_persen")} />
+                              </div>
+                              <div className="lg:col-span-2">
+                                <label className="text-xs text-gray-600 lg:sr-only" htmlFor={`om-ongkir-${i}`}>
+                                  Ongkir (Rp)
+                                </label>
+                                <Input
+                                  id={`om-ongkir-${i}`}
+                                  readOnly={locked}
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={BATAS.inputOngkir}
+                                  placeholder="0"
+                                  className="tabular-nums"
+                                  error={itemError("ongkir_idr")}
+                                  {...filtered(register(`items.${i}.ongkir_idr`), "angka", `ongkir${field.id}`)}
+                                />
+                                {tolakan[`ongkir${field.id}`] && (
+                                  <p className="mt-1 text-xs text-gray-600" role="status">
+                                    Hanya angka, titik, dan koma.
+                                  </p>
+                                )}
+                                {ongkirBacaan && !itemError("ongkir_idr") && (
+                                  <p className="mt-1 text-xs text-gray-600">= {formatIdr(ongkirBacaan)}</p>
+                                )}
+                                <FieldError id={`om-ongkir-${i}`} message={itemError("ongkir_idr")} />
+                              </div>
+                              <div className="col-span-2 flex items-baseline justify-between gap-2 text-sm lg:col-span-2 lg:block lg:pt-1 lg:text-end">
+                                <p className="whitespace-nowrap text-gray-600" data-testid={`om-satuan-${i}`}>
+                                  {formatIdr(hargaSatuanItem(item, kursDipakai))} /pcs
+                                </p>
+                                <p className="font-semibold text-gray-900 wrap-anywhere" data-testid={`om-subtotal-${i}`}>
+                                  {formatIdr(subtotalItem(item, kursDipakai))}
+                                </p>
+                                {subtotalError && <p className="text-xs text-red-600">{subtotalError}</p>}
+                              </div>
+                              <div className="col-span-2 text-end lg:col-span-1 lg:pt-1">
+                                {fields.length > 1 && !locked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setKatalogRow(null);
+                                      remove(i);
+                                    }}
+                                    title={`Hapus barang ${i + 1}`}
+                                    aria-label={`Hapus barang ${i + 1}`}
+                                    className="btn btn-sm modal-hapus h-8 w-8 p-0"
+                                  >
+                                    <TrashIcon className="h-4 w-4" aria-hidden />
+                                  </button>
+                                )}
+                              </div>
+                              {katalogRow === i && !locked && (
+                                <CatalogPicker
+                                  rowNumber={i + 1}
+                                  rowName={item.nama_barang.trim()}
+                                  rowFilled={barisBerisi(item)}
+                                  itemCount={fields.length}
+                                  onPick={pilihKatalog}
+                                  onClose={() => {
+                                    setKatalogRow(null);
+                                    requestAnimationFrame(() => document.getElementById(`om-katalog-btn-${i}`)?.focus());
+                                  }}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        <div className={`flex flex-wrap items-center gap-3 ${locked ? "hidden" : ""}`}>
+                          <button
+                            type="button"
+                            onClick={addItem}
+                            disabled={fields.length >= BATAS.item}
+                            className="btn-outline border-dashed"
+                          >
+                            <PlusIcon className="h-4 w-4" aria-hidden />
+                            Tambah Barang
+                          </button>
+                          {fields.length >= BATAS.item && (
+                            <p className="text-xs text-gray-600">
+                              Maksimal 50 barang per pesanan. Buat pesanan baru untuk barang berikutnya.
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </section>
 
                   {/* Catatan */}

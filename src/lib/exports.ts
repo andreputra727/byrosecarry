@@ -2,7 +2,7 @@ import "server-only";
 import { type CustomerRow, type CustomerStatus, exportCustomers } from "@/lib/customers";
 import type { SheetSpec } from "@/lib/excel";
 import { type VisitFilters, type VisitRow, exportVisits } from "@/lib/factory-visits";
-import { ymd } from "@/lib/format";
+import { formatBerat, formatIdr, formatInt, ymd } from "@/lib/format";
 import { type OrderFilters, type OrderRow, exportOrders } from "@/lib/order/queries";
 import { STATUS_BAYAR, STATUS_KIRIM, sisaTagihan } from "@/lib/order/status";
 import { statusNegosiasiLabel } from "@/lib/validation/catalog";
@@ -34,8 +34,12 @@ export function ordersSheet(orders: OrderRow[]): SheetSpec {
       ymd(order.tanggal),
       order.customer.nama,
       order.customer.whatsapp,
-      order.items.map((item) => `${item.namaBarang} x${item.qty}`).join("; "),
-      order.items.reduce((sum, item) => sum + item.qty, 0),
+      order.tipePesanan === "JASTIP"
+        ? `Rincian Jastip (${formatInt(order.jastipQty ?? 0)} pcs, ${formatBerat(order.jastipBeratKg)}, HC ${formatIdr(order.hcRateSnapshot)}/kg)`
+        : order.items.map((item) => `${item.namaBarang} x${item.qty}`).join("; "),
+      order.tipePesanan === "JASTIP"
+        ? (order.jastipQty ?? 0)
+        : order.items.reduce((sum, item) => sum + item.qty, 0),
       order.kursSnapshot.toNumber(),
       order.totalModalYuan.toNumber(),
       order.totalTagihan.toNumber(),

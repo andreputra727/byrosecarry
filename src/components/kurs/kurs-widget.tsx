@@ -3,9 +3,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CurrencyYenIcon, PencilIcon } from "@heroicons/react/24/outline";
 import { Badge } from "@/components/ui/badge";
-import { formatKurs } from "@/lib/format";
+import { formatIdr, formatKurs } from "@/lib/format";
+import { DEFAULT_HC_RATE, type HcRateView } from "@/lib/hc/config";
 import type { KursView } from "@/lib/kurs/config";
+import { HcRateForm } from "./hc-rate-form";
 import { KursForm } from "./kurs-form";
+
+const FALLBACK_HC: HcRateView = { currentRate: DEFAULT_HC_RATE, effectiveFrom: null, history: [] };
 
 const FALLBACK = "Mode Fallback: Kurs Terakhir";
 
@@ -22,8 +26,16 @@ function YenBubble() {
   );
 }
 
-/** Chip kurs lengkap untuk layar ≥ 1280px. Admin bisa membuka popover Kurs Manual. */
-export function KursChip({ kurs, isAdmin }: { kurs: KursView; isAdmin: boolean }) {
+/** Chip kurs lengkap untuk layar ≥ 1280px. Admin bisa membuka popover Kurs Manual & Tarif Fee HC. */
+export function KursChip({
+  kurs,
+  hcRate = FALLBACK_HC,
+  isAdmin,
+}: {
+  kurs: KursView;
+  hcRate?: HcRateView;
+  isAdmin: boolean;
+}) {
   const [edit, setEdit] = useState(false);
   const [saving, setSaving] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -113,6 +125,15 @@ export function KursChip({ kurs, isAdmin }: { kurs: KursView; isAdmin: boolean }
             }}
             onError={() => setEdit(true)}
           />
+          <div className="mt-4 border-t border-ink/10 pt-3">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <p className="card-title text-sm!">Tarif Fee HC</p>
+              <span className="text-xs font-semibold tabular-nums text-berry-700">
+                {formatIdr(hcRate.currentRate)}/kg
+              </span>
+            </div>
+            <HcRateForm key={hcRate.currentRate} hcRate={hcRate} variant="popover" onSaved={() => setEdit(false)} />
+          </div>
         </div>
       )}
     </div>
@@ -148,8 +169,18 @@ export function KursCapsule({ kurs }: { kurs: KursView }) {
   );
 }
 
-/** Bagian kurs di menu akun, hanya tampil di layar < 1280px. */
-export function KursMenuSection({ kurs, isAdmin, onSaved }: { kurs: KursView; isAdmin: boolean; onSaved: () => void }) {
+/** Bagian kurs & tarif HC di menu akun, hanya tampil di layar < 1280px. */
+export function KursMenuSection({
+  kurs,
+  hcRate = FALLBACK_HC,
+  isAdmin,
+  onSaved,
+}: {
+  kurs: KursView;
+  hcRate?: HcRateView;
+  isAdmin: boolean;
+  onSaved: () => void;
+}) {
   return (
     <div className="border-b border-ink/10 px-4 py-2 xl:hidden">
       <p className="text-xs text-gray-600">Kurs saat ini</p>
@@ -162,6 +193,11 @@ export function KursMenuSection({ kurs, isAdmin, onSaved }: { kurs: KursView; is
         </Badge>
       )}
       {isAdmin && <KursForm key={kurs.rate ?? "kosong"} variant="menu" rate={kurs.rate} onSaved={onSaved} />}
+      <div className="mt-2.5 border-t border-ink/10 pt-2">
+        <p className="text-xs text-gray-600">Tarif Fee HC aktif</p>
+        <p className="text-sm font-semibold tabular-nums text-berry-700">{formatIdr(hcRate.currentRate)}/kg</p>
+        {isAdmin && <HcRateForm key={hcRate.currentRate} hcRate={hcRate} variant="menu" onSaved={onSaved} />}
+      </div>
     </div>
   );
 }

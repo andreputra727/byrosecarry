@@ -17,6 +17,11 @@ const findInvoice = cache(async (token: string) => {
     select: {
       kode: true,
       tanggal: true,
+      tipePesanan: true,
+      jastipQty: true,
+      jastipBeratKg: true,
+      hcRateSnapshot: true,
+      biayaHcIdr: true,
       totalTagihan: true,
       statusBayar: true,
       nominalDp: true,

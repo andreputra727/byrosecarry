@@ -19,7 +19,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { RingkasanPanel, Tren } from "@/components/ui/summary-panel";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { WhatsAppButton } from "@/components/ui/whatsapp-icon";
-import { formatIdr, formatInt, formatTanggalPendek, formatYuan } from "@/lib/format";
+import { formatBerat, formatIdr, formatInt, formatTanggalPendek, formatYuan } from "@/lib/format";
 import { requestOrigin } from "@/lib/invoice";
 import {
   PER_PAGE,
@@ -277,12 +277,18 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                           <td className="hidden md:table-cell">
                             <ClampedName name={order.customer.nama} />
                             <p className="text-xs text-gray-600">{order.customer.whatsapp}</p>
-                            <p className="mt-1 truncate text-xs text-gray-600" title={barang.join(", ")}>
-                              {barang.slice(0, 2).join(", ")}
-                              {barang.length > 2 && (
-                                <span className="text-gray-600"> +{barang.length - 2} lainnya</span>
-                              )}
-                            </p>
+                            {order.tipePesanan === "JASTIP" ? (
+                              <p className="mt-1 truncate text-xs text-gray-600">
+                                Rincian Jastip · {formatInt(order.jastipQty ?? 0)} pcs · {formatBerat(order.jastipBeratKg)}
+                              </p>
+                            ) : (
+                              <p className="mt-1 truncate text-xs text-gray-600" title={barang.join(", ")}>
+                                {barang.slice(0, 2).join(", ")}
+                                {barang.length > 2 && (
+                                  <span className="text-gray-600"> +{barang.length - 2} lainnya</span>
+                                )}
+                              </p>
+                            )}
                           </td>
 
                           <td className="hidden text-end whitespace-nowrap text-gray-700 min-[1440px]:table-cell">

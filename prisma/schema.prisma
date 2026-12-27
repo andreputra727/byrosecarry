@@ -43,6 +43,11 @@ enum StatusKirim {
   SELESAI
 }
 
+enum TipePesanan {
+  BARANG
+  JASTIP
+}
+
 model User {
   id            Int      @id @default(autoincrement()) @db.UnsignedInt
   name          String   @db.VarChar(255)
@@ -60,6 +65,7 @@ model User {
   ordersUpdated Order[]        @relation("OrderUpdater")
   ordersDeleted Order[]        @relation("OrderDeleter")
   exchangeRates ExchangeRate[]
+  hcRates       HcRate[]
   factoryVisits FactoryVisit[]
 
   @@map("users")
@@ -160,13 +166,36 @@ model ExchangeRate {
   @@map("exchange_rates")
 }
 
+// Riwayat tarif Fee HC (Rp/kg) berdasarkan tanggal mulai berlaku.
+// Setiap pesanan JASTIP membekukan tarif yang berlaku pada tanggal pesanannya (hc_rate_snapshot),
+// sehingga perubahan tarif di bulan berikutnya tidak mengubah pesanan lama.
+model HcRate {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  ratePerKg     Decimal   @map("rate_per_kg") @db.Decimal(15, 2)
+  effectiveFrom DateTime  @map("effective_from") @db.Date
+  createdBy     Int?      @map("created_by") @db.UnsignedInt
+  createdAt     DateTime? @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt     DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([effectiveFrom, id])
+  @@index([createdBy])
+  @@map("hc_rates")
+}
+
 model Order {
   id             BigInt      @id @default(autoincrement()) @db.UnsignedBigInt
   kode           String      @unique @db.VarChar(20)
   invoiceToken   String?     @unique @map("invoice_token") @db.VarChar(64)
   customerId     BigInt      @map("customer_id") @db.UnsignedBigInt
   tanggal        DateTime    @db.Date
+  tipePesanan    TipePesanan @default(BARANG) @map("tipe_pesanan")
   kursSnapshot   Decimal     @map("kurs_snapshot") @db.Decimal(12, 4)
+  jastipQty      Int?        @map("jastip_qty") @db.UnsignedInt
+  jastipBeratKg  Decimal?    @map("jastip_berat_kg") @db.Decimal(10, 2)
+  hcRateSnapshot Decimal?    @map("hc_rate_snapshot") @db.Decimal(15, 2)
+  biayaHcIdr     Decimal?    @map("biaya_hc_idr") @db.Decimal(15, 2)
   totalModalYuan Decimal     @default(0) @map("total_modal_yuan") @db.Decimal(14, 2)
   totalTagihan   Decimal     @default(0) @map("total_tagihan") @db.Decimal(15, 2)
   statusBayar    StatusBayar @default(BELUM_LUNAS) @map("status_bayar")

@@ -78,3 +78,8 @@ export function formatTanggalPanjang(value: Date | string) {
 export function formatPersen(value: Decimal.Value) {
   return `${numberFormat(value, 2).replace(/0+$/, "").replace(/,$/, "")}%`;
 }
+
+/** Berat kg tanpa nol di belakang: 8,5 kg, 10 kg */
+export function formatBerat(value: Decimal.Value | null | undefined) {
+  return `${numberFormat(value, 2).replace(/0+$/, "").replace(/,$/, "")} kg`;
+}

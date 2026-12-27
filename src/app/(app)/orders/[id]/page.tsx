@@ -18,7 +18,9 @@ import { BayarBadge, KirimBadge } from "@/components/orders/status-badge";
 import { Card } from "@/components/ui/card";
 import { WhatsAppButton } from "@/components/ui/whatsapp-icon";
 import {
+  formatBerat,
   formatIdr,
+  formatInt,
   formatKurs,
   formatPersen,
   formatTanggal,
@@ -162,29 +164,40 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                         "Terakhir diubah",
                         `oleh ${order.updater.name}, ${order.updatedAt ? formatWaktu(order.updatedAt) : ""}`,
                       )}
+                    {row("Jenis rincian", order.tipePesanan === "JASTIP" ? "Rincian Jastip" : "Rincian Barang")}
                     {row("Kurs saat dipesan", `¥1 = ${formatKurs(order.kursSnapshot)}`)}
                     {row("Total modal", <span className="font-semibold">{formatYuan(order.totalModalYuan)}</span>)}
+                    {order.tipePesanan === "JASTIP" && (
+                      <>
+                        {row("Total barang", `${formatInt(order.jastipQty ?? 0)} pcs`)}
+                        {row("Total berat", formatBerat(order.jastipBeratKg))}
+                        {row("Tarif HC (saat dipesan)", `${formatIdr(order.hcRateSnapshot)}/kg`)}
+                        {row("Biaya HC", <span className="font-semibold">{formatIdr(order.biayaHcIdr)}</span>)}
+                      </>
+                    )}
                   </dl>
-                  <table className="mt-3 w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-ink/10 text-ink-muted">
-                        <th className="py-1.5 text-start font-medium">Barang</th>
-                        <th className="py-1.5 text-end font-medium">Harga ¥</th>
-                        <th className="py-1.5 text-end font-medium">Fee</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-ink/5">
-                      {order.items.map((item, i) => (
-                        <tr key={i}>
-                          <td className="py-1.5 pe-2">
-                            {item.namaBarang} ×{item.qty}
-                          </td>
-                          <td className="py-1.5 text-end">{formatYuan(item.hargaYuan)}</td>
-                          <td className="py-1.5 text-end">{formatPersen(item.feePersen)}</td>
+                  {order.tipePesanan !== "JASTIP" && (
+                    <table className="mt-3 w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-ink/10 text-ink-muted">
+                          <th className="py-1.5 text-start font-medium">Barang</th>
+                          <th className="py-1.5 text-end font-medium">Harga ¥</th>
+                          <th className="py-1.5 text-end font-medium">Fee</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-ink/5">
+                        {order.items.map((item, i) => (
+                          <tr key={i}>
+                            <td className="py-1.5 pe-2">
+                              {item.namaBarang} ×{item.qty}
+                            </td>
+                            <td className="py-1.5 text-end">{formatYuan(item.hargaYuan)}</td>
+                            <td className="py-1.5 text-end">{formatPersen(item.feePersen)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </Card>
 
                 {/* KHUSUS ADMIN: untuk tim datanya tidak dihitung dan blok ini tidak dirender sama sekali. */}

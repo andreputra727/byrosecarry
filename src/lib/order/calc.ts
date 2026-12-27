@@ -42,3 +42,24 @@ export function calcOrder(items: CalcItem[], kurs: Decimal.Value) {
   const totalOngkir = items.reduce((sum, item) => sum.plus(item.ongkir_idr ?? 0), new Decimal(0));
   return { rows, totalTagihan, totalModalYuan, totalOngkir };
 }
+
+export type CalcJastipInput = {
+  total_harga_yuan: Decimal.Value;
+  berat_kg: Decimal.Value;
+  hc_rate_per_kg: Decimal.Value;
+};
+
+/**
+ * Rumus mode Rincian Jastip (Ringkasan Belanja):
+ *   total_modal_yuan = bulatkan_2_desimal(total_harga_yuan)
+ *   harga_barang_idr = bulatkan_rupiah(total_modal_yuan × kurs)
+ *   biaya_hc_idr     = bulatkan_rupiah(berat_kg × hc_rate_per_kg)
+ *   total_tagihan    = harga_barang_idr + biaya_hc_idr
+ */
+export function calcJastipOrder(input: CalcJastipInput, kurs: Decimal.Value) {
+  const totalModalYuan = new Decimal(input.total_harga_yuan).toDecimalPlaces(2, HALF_UP);
+  const hargaBarangIdr = totalModalYuan.times(kurs).toDecimalPlaces(0, HALF_UP);
+  const biayaHcIdr = new Decimal(input.berat_kg).times(input.hc_rate_per_kg).toDecimalPlaces(0, HALF_UP);
+  const totalTagihan = hargaBarangIdr.plus(biayaHcIdr);
+  return { totalModalYuan, hargaBarangIdr, biayaHcIdr, totalTagihan };
+}

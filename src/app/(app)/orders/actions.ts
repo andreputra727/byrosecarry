@@ -4,8 +4,9 @@ import Decimal from "decimal.js";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { hcRateForDate } from "@/lib/hc/engine";
 import { currentKurs } from "@/lib/kurs/engine";
-import { calcOrder } from "@/lib/order/calc";
+import { calcJastipOrder, calcOrder } from "@/lib/order/calc";
 import { orderIdFrom } from "@/lib/order/queries";
 import { BATAS } from "@/lib/order/parse";
 import { STATUS_BAYAR_BARANG_BISA_DIUBAH, alasanBarangTerkunci, type StatusBayar } from "@/lib/order/status";
@@ -104,9 +105,36 @@ export async function createOrder(payload: unknown): Promise<CreateOrderResult> 
       };
     }
 
-    const hitung = calcOrder(input.items, kurs);
-    const limit = overLimit(hitung);
-    if (limit) return limit;
+    const isJastip = input.tipePesanan === "JASTIP" && input.jastip !== null;
+    let totalModalYuan: Decimal;
+    let totalTagihan: Decimal;
+    let hitungBarang: ReturnType<typeof calcOrder> | null = null;
+    let hcRateSnapshot: Decimal | null = null;
+    let biayaHcIdr: Decimal | null = null;
+
+    if (isJastip) {
+      hcRateSnapshot = input.jastip!.hc_rate_per_kg ?? (await hcRateForDate(input.tanggal));
+      const hitungJastip = calcJastipOrder(
+        {
+          total_harga_yuan: input.jastip!.total_harga_yuan,
+          berat_kg: input.jastip!.berat_kg,
+          hc_rate_per_kg: hcRateSnapshot,
+        },
+        kurs,
+      );
+      if (hitungJastip.totalTagihan.gt(LIMIT) || hitungJastip.biayaHcIdr.gt(LIMIT)) {
+        return invalid({ items: ["Total melebihi batas Rp 9.999.999.999.999. Pecah menjadi beberapa pesanan."] });
+      }
+      totalModalYuan = hitungJastip.totalModalYuan;
+      totalTagihan = hitungJastip.totalTagihan;
+      biayaHcIdr = hitungJastip.biayaHcIdr;
+    } else {
+      hitungBarang = calcOrder(input.items, kurs);
+      const limit = overLimit(hitungBarang);
+      if (limit) return limit;
+      totalModalYuan = hitungBarang.totalModalYuan;
+      totalTagihan = hitungBarang.totalTagihan;
+    }
 
     const { order, customer, isNew } = await prisma.$transaction(async (tx) => {
       const { customer, isNew } = await resolveCustomer(tx, input);
@@ -117,9 +145,14 @@ export async function createOrder(payload: unknown): Promise<CreateOrderResult> 
           invoiceToken: randomString(40),
           customerId: customer.id,
           tanggal: new Date(`${input.tanggal}T00:00:00Z`),
+          tipePesanan: input.tipePesanan,
           kursSnapshot: kurs,
-          totalModalYuan: hitung.totalModalYuan,
-          totalTagihan: hitung.totalTagihan,
+          jastipQty: isJastip ? input.jastip!.qty : null,
+          jastipBeratKg: isJastip ? input.jastip!.berat_kg : null,
+          hcRateSnapshot,
+          biayaHcIdr,
+          totalModalYuan,
+          totalTagihan,
           statusBayar: "BELUM_LUNAS",
           statusKirim: "PENDING_SOURCING",
           catatan: input.catatan,
@@ -136,7 +169,9 @@ export async function createOrder(payload: unknown): Promise<CreateOrderResult> 
         select: { kode: true, totalTagihan: true, totalModalYuan: true },
       });
 
-      await tx.orderItem.createMany({ data: itemRows(created.id, input, hitung) });
+      if (hitungBarang) {
+        await tx.orderItem.createMany({ data: itemRows(created.id, input, hitungBarang) });
+      }
 
       return { order, customer, isNew };
     });
@@ -301,6 +336,7 @@ export type EditOrderData = {
   id: string;
   kode: string;
   version: number;
+  tipe_pesanan: "BARANG" | "JASTIP";
   status_bayar: StatusBayar;
   nominal_dp: string | null;
   kurs: string;
@@ -309,6 +345,7 @@ export type EditOrderData = {
   catatan: string;
   customer: { id: number; nama: string; whatsapp: string; alamat: string };
   items: { nama_barang: string; harga_yuan: string; qty: string; fee_persen: string; ongkir_idr: string }[];
+  jastip: { qty: string; total_harga_yuan: string; berat_kg: string; hc_rate_per_kg: string } | null;
 };
 
 export type EditOrderLoad = { status: 200; data: EditOrderData } | { status: 401 | 403 | 404 | 500; message: string };
@@ -330,9 +367,14 @@ export async function getOrderForEdit(orderId: unknown): Promise<EditOrderLoad> 
           id: true,
           kode: true,
           version: true,
+          tipePesanan: true,
           statusBayar: true,
           nominalDp: true,
           kursSnapshot: true,
+          totalModalYuan: true,
+          jastipQty: true,
+          jastipBeratKg: true,
+          hcRateSnapshot: true,
           tanggal: true,
           catatan: true,
           customer: { select: { id: true, nama: true, whatsapp: true, alamat: true } },
@@ -350,6 +392,7 @@ export async function getOrderForEdit(orderId: unknown): Promise<EditOrderLoad> 
         id: String(order.id),
         kode: order.kode,
         version: order.version,
+        tipe_pesanan: order.tipePesanan,
         status_bayar: order.statusBayar,
         nominal_dp: order.nominalDp === null ? null : order.nominalDp.toFixed(2),
         kurs: order.kursSnapshot.toString(),
@@ -369,6 +412,15 @@ export async function getOrderForEdit(orderId: unknown): Promise<EditOrderLoad> 
           fee_persen: asInput(item.feePersen),
           ongkir_idr: asInput(item.ongkirIdr),
         })),
+        jastip:
+          order.tipePesanan === "JASTIP"
+            ? {
+                qty: String(order.jastipQty ?? ""),
+                total_harga_yuan: asInput(order.totalModalYuan),
+                berat_kg: order.jastipBeratKg === null ? "" : asInput(order.jastipBeratKg),
+                hc_rate_per_kg: order.hcRateSnapshot === null ? "" : asInput(order.hcRateSnapshot),
+              }
+            : null,
       },
     };
   } catch (error) {
@@ -424,9 +476,14 @@ export async function updateOrder(orderId: unknown, payload: unknown, version: u
       select: {
         kode: true,
         version: true,
+        tipePesanan: true,
         statusBayar: true,
         nominalDp: true,
         kursSnapshot: true,
+        totalModalYuan: true,
+        jastipQty: true,
+        jastipBeratKg: true,
+        hcRateSnapshot: true,
         items: {
           select: { namaBarang: true, hargaYuan: true, qty: true, feePersen: true, ongkirIdr: true },
           orderBy: { id: "asc" },
@@ -449,18 +506,75 @@ export async function updateOrder(orderId: unknown, payload: unknown, version: u
     const input = validated.data;
 
     const itemsEditable = STATUS_BAYAR_BARANG_BISA_DIUBAH.includes(order.statusBayar);
-    let hitung: ReturnType<typeof calcOrder> | null = null;
+    const isJastip = input.tipePesanan === "JASTIP" && input.jastip !== null;
+    let hitungBarang: ReturnType<typeof calcOrder> | null = null;
+    let jastipUpdate: {
+      totalTagihan: Decimal;
+      totalModalYuan: Decimal;
+      jastipQty: number;
+      jastipBeratKg: Decimal;
+      hcRateSnapshot: Decimal;
+      biayaHcIdr: Decimal;
+    } | null = null;
+
     if (!itemsEditable) {
-      if (!sameItems(order.items, input.items)) return invalid({ items: [alasanBarangTerkunci(order.statusBayar)!] });
-    } else {
-      hitung = calcOrder(input.items, kurs);
-      const limit = overLimit(hitung);
-      if (limit) return limit;
-      // DP: tagihan baru harus tetap lebih besar dari uang yang sudah dibayar.
-      if (order.statusBayar === "DP" && order.nominalDp && !hitung.totalTagihan.gt(String(order.nominalDp))) {
+      const sameType = order.tipePesanan === input.tipePesanan;
+      const sameContent =
+        sameType &&
+        (order.tipePesanan === "BARANG"
+          ? sameItems(order.items, input.items)
+          : Boolean(
+              input.jastip &&
+                order.jastipQty === input.jastip.qty &&
+                new Decimal(String(order.totalModalYuan)).eq(input.jastip.total_harga_yuan) &&
+                order.jastipBeratKg !== null &&
+                new Decimal(String(order.jastipBeratKg)).eq(input.jastip.berat_kg) &&
+                (input.jastip.hc_rate_per_kg === null ||
+                  (order.hcRateSnapshot !== null &&
+                    new Decimal(String(order.hcRateSnapshot)).eq(input.jastip.hc_rate_per_kg))),
+            ));
+      if (!sameContent) return invalid({ items: [alasanBarangTerkunci(order.statusBayar)!] });
+    } else if (isJastip) {
+      // Edit mempertahankan snapshot tarif HC pesanan lama bila tidak diubah; jika sebelumnya BARANG, ambil tarif tanggal pesanan.
+      const rate =
+        input.jastip!.hc_rate_per_kg ??
+        (order.hcRateSnapshot !== null ? new Decimal(String(order.hcRateSnapshot)) : await hcRateForDate(input.tanggal));
+      const calc = calcJastipOrder(
+        {
+          total_harga_yuan: input.jastip!.total_harga_yuan,
+          berat_kg: input.jastip!.berat_kg,
+          hc_rate_per_kg: rate,
+        },
+        kurs,
+      );
+      if (calc.totalTagihan.gt(LIMIT) || calc.biayaHcIdr.gt(LIMIT)) {
+        return invalid({ items: ["Total melebihi batas Rp 9.999.999.999.999. Pecah menjadi beberapa pesanan."] });
+      }
+      if (order.statusBayar === "DP" && order.nominalDp && !calc.totalTagihan.gt(String(order.nominalDp))) {
         return invalid({
           items: [
-            `Total baru ${formatIdr(hitung.totalTagihan)} harus lebih besar dari DP yang sudah dibayar ` +
+            `Total baru ${formatIdr(calc.totalTagihan)} harus lebih besar dari DP yang sudah dibayar ` +
+              `${formatIdr(String(order.nominalDp))}. Ubah status bayar dulu bila perlu.`,
+          ],
+        });
+      }
+      jastipUpdate = {
+        totalTagihan: calc.totalTagihan,
+        totalModalYuan: calc.totalModalYuan,
+        jastipQty: input.jastip!.qty,
+        jastipBeratKg: input.jastip!.berat_kg,
+        hcRateSnapshot: rate,
+        biayaHcIdr: calc.biayaHcIdr,
+      };
+    } else {
+      hitungBarang = calcOrder(input.items, kurs);
+      const limit = overLimit(hitungBarang);
+      if (limit) return limit;
+      // DP: tagihan baru harus tetap lebih besar dari uang yang sudah dibayar.
+      if (order.statusBayar === "DP" && order.nominalDp && !hitungBarang.totalTagihan.gt(String(order.nominalDp))) {
+        return invalid({
+          items: [
+            `Total baru ${formatIdr(hitungBarang.totalTagihan)} harus lebih besar dari DP yang sudah dibayar ` +
               `${formatIdr(String(order.nominalDp))}. Ubah status bayar dulu bila perlu.`,
           ],
         });
@@ -475,16 +589,35 @@ export async function updateOrder(orderId: unknown, payload: unknown, version: u
           customerId: customer.id,
           tanggal: new Date(`${input.tanggal}T00:00:00Z`),
           catatan: input.catatan,
-          ...(hitung && { totalTagihan: hitung.totalTagihan, totalModalYuan: hitung.totalModalYuan }),
+          ...(hitungBarang && {
+            tipePesanan: "BARANG",
+            jastipQty: null,
+            jastipBeratKg: null,
+            hcRateSnapshot: null,
+            biayaHcIdr: null,
+            totalTagihan: hitungBarang.totalTagihan,
+            totalModalYuan: hitungBarang.totalModalYuan,
+          }),
+          ...(jastipUpdate && {
+            tipePesanan: "JASTIP",
+            jastipQty: jastipUpdate.jastipQty,
+            jastipBeratKg: jastipUpdate.jastipBeratKg,
+            hcRateSnapshot: jastipUpdate.hcRateSnapshot,
+            biayaHcIdr: jastipUpdate.biayaHcIdr,
+            totalTagihan: jastipUpdate.totalTagihan,
+            totalModalYuan: jastipUpdate.totalModalYuan,
+          }),
           updatedBy: auth.user.id,
           version: { increment: 1 },
         },
       });
       // Orang lain menyimpan di antara pemeriksaan versi dan simpan ini.
       if (!updated.count) throw new Conflict();
-      if (hitung) {
+      if (hitungBarang) {
         await tx.orderItem.deleteMany({ where: { orderId: id } });
-        await tx.orderItem.createMany({ data: itemRows(id, input, hitung) });
+        await tx.orderItem.createMany({ data: itemRows(id, input, hitungBarang) });
+      } else if (jastipUpdate) {
+        await tx.orderItem.deleteMany({ where: { orderId: id } });
       }
       return tx.order.findUniqueOrThrow({ where: { id }, select: { kode: true, totalTagihan: true } });
     });

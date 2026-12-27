@@ -1,11 +1,16 @@
 import type Decimal from "decimal.js";
-import { formatIdr } from "@/lib/format";
+import { formatBerat, formatIdr, formatInt } from "@/lib/format";
 import { normalizeWhatsApp } from "@/lib/order/parse";
 import { type StatusBayar, sisaTagihan } from "@/lib/order/status";
 
 /** Data pesanan yang dipakai untuk pesan tagihan WhatsApp. Tidak memuat modal atau profit. */
 export type WaOrder = {
   kode: string;
+  tipePesanan?: "BARANG" | "JASTIP";
+  jastipQty?: number | null;
+  jastipBeratKg?: Decimal.Value | null;
+  hcRateSnapshot?: Decimal.Value | null;
+  biayaHcIdr?: Decimal.Value | null;
   statusBayar: StatusBayar;
   totalTagihan: Decimal.Value;
   nominalDp: Decimal.Value | null;
@@ -19,12 +24,24 @@ export const rawurlencode = (text: string) =>
 
 /** Isi pesan tagihan (SPEC § 2.9). */
 export function orderWaText(order: WaOrder, invoiceUrl: string) {
+  const detailLines =
+    order.tipePesanan === "JASTIP"
+      ? [
+          "Ringkasan Jastip:",
+          `- Total barang: ${formatInt(order.jastipQty ?? 0)} pcs`,
+          `- Total berat: ${formatBerat(order.jastipBeratKg)} (Tarif ${formatIdr(order.hcRateSnapshot)}/kg)`,
+          `- Biaya HC: ${formatIdr(order.biayaHcIdr)}`,
+        ]
+      : [
+          "Barang:",
+          ...order.items.map((item, i) => `${i + 1}. ${item.namaBarang} x${item.qty} = ${formatIdr(item.subtotalIdr)}`),
+        ];
+
   const lines = [
     `Halo ${order.customer.nama}, berikut tagihan pesanan BYROSECARRY:`,
     "",
     `Kode: ${order.kode}`,
-    "Barang:",
-    ...order.items.map((item, i) => `${i + 1}. ${item.namaBarang} x${item.qty} = ${formatIdr(item.subtotalIdr)}`),
+    ...detailLines,
     "",
     `Total tagihan: ${formatIdr(order.totalTagihan)}`,
   ];
