@@ -58,7 +58,7 @@ test.describe("Modal Buat Pesanan (SPEC § 6.4, § 6.5, § 3.3–3.5)", () => {
     await loginAs(page, "tim@jastip.test");
     await openModal(page);
 
-    await expect(dialog(page).getByText("Rincian Barang")).toBeVisible();
+    await expect(dialog(page).getByRole("heading", { name: "Rincian Barang" })).toBeVisible();
     await expect(dialog(page).getByText("Kurs dipakai: ¥1 = Rp 2.710,03")).toBeVisible();
     await expect(page.locator("#om-nama")).toBeFocused();
     await expect(page.locator("[data-app-root]")).toHaveAttribute("inert", "");
@@ -105,6 +105,33 @@ test.describe("Modal Buat Pesanan (SPEC § 6.4, § 6.5, § 3.3–3.5)", () => {
     await expect(draftTab(page)).toHaveCount(0);
     await openModal(page);
     await expect(page.locator("#om-nama")).toHaveValue("");
+  });
+
+  test("Rincian Jastip: ¥1.250, 8,5 kg × Rp 35.000 tersimpan, dan invoice menampilkan ringkasannya", async ({ page }) => {
+    await page.setViewportSize(HP);
+    await loginAs(page, "tim@jastip.test");
+    await openModal(page);
+    await page.locator("#om-nama").fill("Siti");
+    await page.locator("#om-wa").fill("081234567890");
+    await page.getByLabel("Jenis rincian").selectOption("JASTIP");
+    await page.locator("#om-jastip-qty").fill("25");
+    await page.locator("#om-jastip-yuan").fill("1.250");
+    await page.locator("#om-jastip-berat").fill("8,5");
+    await page.locator("#om-jastip-rate").fill("35.000");
+    await expect(page.getByTestId("om-biaya-hc")).toHaveText("Rp 297.500");
+    // 1.250 × 2.710,03 = 3.387.537,5 → 3.387.538
+    await expect(page.getByTestId("om-total-tagihan")).toHaveText("Rp 3.685.038");
+    await shot(page, "modal-hp-jastip");
+    await saveButton(page).click();
+    await expect(dialog(page).getByRole("status").getByText("Pesanan JST-CN-0001 tersimpan.")).toBeVisible();
+
+    const order = await prisma.order.findFirstOrThrow();
+    expect(order.totalTagihan.toNumber()).toBe(3685038);
+    await page.goto(`/invoice/${order.invoiceToken}`);
+    await expect(page.getByText("Biaya Hand Carry (Fee HC)")).toBeVisible();
+    await expect(page.getByText("Rp 3.685.038").first()).toBeVisible();
+    expect((await page.content()).toLowerCase()).not.toMatch(/profit|laba/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
   test("belum lengkap: Simpan terkunci, pesan tampil setelah Lihat yang belum lengkap", async ({ page }) => {

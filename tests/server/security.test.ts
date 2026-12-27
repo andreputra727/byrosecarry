@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as catalogActions from "@/app/(app)/catalog/actions";
 import * as customerActions from "@/app/(app)/customers/actions";
 import * as visitActions from "@/app/(app)/factory-visits/actions";
+import * as hcRateActions from "@/app/(app)/hc-rate/actions";
 import * as kursActions from "@/app/(app)/kurs/actions";
 import * as orderActions from "@/app/(app)/orders/actions";
 import * as profileActions from "@/app/(app)/profile/actions";
@@ -41,6 +42,7 @@ const EXPECTED_ACTIONS = {
   "(app)/catalog/actions.ts": ["createCatalogItem", "updateCatalogItem", "deleteCatalogItem"],
   "(app)/customers/actions.ts": ["updateCustomer", "archiveCustomer", "unarchiveCustomer", "deleteCustomer"],
   "(app)/factory-visits/actions.ts": ["createFactoryVisit", "updateFactoryVisit", "deleteFactoryVisit"],
+  "(app)/hc-rate/actions.ts": ["saveHcRateAction"],
   "(app)/kurs/actions.ts": ["saveManualKurs"],
   "(app)/orders/actions.ts": [
     "createOrder",
@@ -55,7 +57,7 @@ const EXPECTED_ACTIONS = {
   "(app)/users/actions.ts": ["createUser", "updateUser"],
   "login/actions.ts": ["login"],
 };
-const ADMIN_ONLY = ["saveManualKurs", "createUser", "updateUser"];
+const ADMIN_ONLY = ["saveManualKurs", "saveHcRateAction", "createUser", "updateUser"];
 /** Khusus admin lewat adminGuard(): menjawab 403 (dipanggil dari dialog), bukan halaman 403. */
 const ADMIN_GUARDED = ["deleteOrder", "restoreOrder"];
 
@@ -109,6 +111,7 @@ async function snapshot() {
       users: await prisma.user.findMany({ orderBy: { id: "asc" } }),
       accounts: await prisma.account.findMany({ orderBy: { id: "asc" }, select: { userId: true, password: true } }),
       rates: await prisma.exchangeRate.findMany({ orderBy: { id: "asc" } }),
+      hcRates: await prisma.hcRate.findMany({ orderBy: { id: "asc" } }),
       orders: await prisma.order.findMany({ orderBy: { id: "asc" }, include: { items: true } }),
       customers: await prisma.customer.findMany({ orderBy: { id: "asc" } }),
       catalog: await prisma.catalogItem.findMany({ orderBy: { id: "asc" } }),
@@ -144,6 +147,7 @@ function attacks(ids: Awaited<ReturnType<typeof seed>>) {
   const account = { name: "Penyusup", email: "penyusup@jastip.test", role: "admin", password: "rahasia-penyusup", passwordConfirmation: "rahasia-penyusup" };
   return {
     saveManualKurs: () => kursActions.saveManualKurs({ rate: "9000" }),
+    saveHcRateAction: () => hcRateActions.saveHcRateAction({ rate_per_kg: "99.000", effective_from: "2026-11-01" }),
     createUser: () => userActions.createUser(account),
     updateUser: () =>
       userActions.updateUser(ids.tim.id, { ...account, email: "tim@jastip.test", role: "admin", isActive: true, password: "", passwordConfirmation: "" }),

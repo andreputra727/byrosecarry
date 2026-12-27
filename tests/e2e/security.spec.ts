@@ -38,6 +38,7 @@ async function snapshot() {
     {
       users: await prisma.user.findMany({ orderBy: { id: "asc" } }),
       rates: await prisma.exchangeRate.findMany({ orderBy: { id: "asc" } }),
+      hcRates: await prisma.hcRate.findMany({ orderBy: { id: "asc" } }),
       orders: await prisma.order.findMany({ orderBy: { id: "asc" }, include: { items: true } }),
       customers: await prisma.customer.findMany({ orderBy: { id: "asc" } }),
       catalog: await prisma.catalogItem.count(),
@@ -74,6 +75,7 @@ test.describe("Server action dipanggil langsung (langkah 8)", () => {
         "deleteCatalogItem",
         "deleteFactoryVisit",
         "login",
+        "saveHcRateAction",
         "saveManualKurs",
         "updateCatalogItem",
         "updateFactoryVisit",
@@ -100,6 +102,7 @@ test.describe("Server action dipanggil langsung (langkah 8)", () => {
     const order = await prisma.order.findFirstOrThrow();
     const before = await snapshot();
     const calls: [string, string, unknown[]][] = [
+      ["saveHcRateAction", "/dashboard", [{ rate_per_kg: "99.000", effective_from: "2026-11-01" }]],
       ["saveManualKurs", "/dashboard", [{ rate: "9000" }]],
       ["createUser", "/users/create", [account]],
       ["updateUser", "/users/1/edit", [ids.tim.id, { ...account, email: "tim@jastip.test", isActive: true }]],
@@ -137,6 +140,7 @@ test.describe("Server action dipanggil langsung (langkah 8)", () => {
     const action = actionIds();
     const before = await snapshot();
     const calls: [string, string, unknown[]][] = [
+      ["saveHcRateAction", "/dashboard", [{ rate_per_kg: "99.000", effective_from: "2026-11-01" }]],
       ["saveManualKurs", "/dashboard", [{ rate: "9000" }]],
       ["saveManualKurs", "/orders", [{ rate: "9000", role: "admin" }]],
       ["createUser", "/users/create", [account]],
